@@ -57,7 +57,7 @@ export default function AboutDialog({ open, onClose }: AboutDialogProps) {
         <h2 id="about-title" className="modal__title">
           О программе
         </h2>
-        <p className="about__name">Кабинет Кабира</p>
+        <p className="about__name">Второе перо</p>
         <p className="about__desc">
           Локальное десктоп-приложение для написания книг с ИИ-помощью.
           Все данные хранятся только на этом компьютере.

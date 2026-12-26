@@ -310,7 +310,7 @@ function renderFb2(doc) {
 <lang>ru</lang>
 </title-info>
 <document-info>
-<program-used>Кабинет Кабира</program-used>
+<program-used>Второе перо</program-used>
 <date value="${new Date().toISOString().slice(0, 10)}">${new Date().toLocaleDateString('ru-RU')}</date>
 </document-info>
 </description>

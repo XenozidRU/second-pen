@@ -52,7 +52,7 @@ export default function Sidebar({
   return (
     <aside className="sidebar">
       <div className="sidebar__brand">
-        Кабинет Кабира
+        Второе перо
         {versionLabel ? <small>{versionLabel}</small> : null}
       </div>
 

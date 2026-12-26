@@ -1,11 +1,11 @@
 {
   "name": "kabir-cabinet",
-  "productName": "Кабинет Кабира",
-  "version": "0.4.13",
-  "description": "«Кабинет Кабира» — локальное десктоп-приложение для написания книг с ИИ-помощью (этап 0: каркас)",
+  "productName": "Второе перо",
+  "version": "0.4.14",
+  "description": "«Второе перо» — локальное десктоп-приложение для написания книг с ИИ-помощью",
   "main": "src/main/main.js",
   "private": true,
-  "author": "Кабинет Кабира (личный проект)",
+  "author": "Второе перо (личный проект)",
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "vite build",

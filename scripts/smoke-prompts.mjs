@@ -204,7 +204,7 @@ try {
   check('промпты: группа «Озвучка» у промпта WP17',
     all.filter((p) => p.key === 'narration_tag').every((p) => p.group === 'Озвучка'));
 
-  check('chat_system: рендер без плейсхолдеров содержит роль', prompts.render('chat_system').includes('Кабинет Кабира'));
+  check('chat_system: рендер без плейсхолдеров содержит роль', prompts.render('chat_system').includes('Второе перо'));
   check('humanize: {текст} подставлен', prompts.render('humanize', { текст: 'ЖИВОЙ ТЕКСТ' }).includes('ЖИВОЙ ТЕКСТ'));
   const taskRender = prompts.render('scene_task', { сцена: 'СЦЕНА-А', глава: '', комментарий: '' });
   check(
