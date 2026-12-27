@@ -68,7 +68,7 @@
   },
   "build": {
     "appId": "ru.kabir.cabinet",
-    "productName": "Кабинет Кабира",
+    "productName": "Второе перо",
     "directories": {
       "output": "dist/installer",
       "buildResources": "build"
@@ -119,7 +119,7 @@
       "perMachine": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Кабинет Кабира",
+      "shortcutName": "Второе перо",
       "deleteAppDataOnUninstall": false
     },
     "portable": {
