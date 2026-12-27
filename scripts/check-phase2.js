@@ -166,12 +166,12 @@ async function main() {
     })()`)
   );
   check(
-    'window.api.bookImport: все 15 методов (WP11)',
+    'window.api.bookImport: все 13 методов (WP11; proposeScenes/applyScenes удалены 27.12.2026)',
     await evalIn(`(() => {
       const b = window.api && window.api.bookImport;
       if (!b) return false;
       return ['pickFile', 'importText', 'getState', 'estimate', 'analyze', 'cancel', 'getDraft',
-        'applyDraft', 'splitChapters', 'applyChapters', 'proposeScenes', 'applyScenes',
+        'applyDraft', 'splitChapters', 'applyChapters',
         'onProgress', 'onDone', 'onError'].every((k) => typeof b[k] === 'function');
     })()`)
   );
@@ -565,16 +565,17 @@ async function main() {
   // 10. Промпты фазы 2 (критерий 10.1.7).
   const promptList = await evalIn(`window.api.prompts.list()`);
   const newKeys = ['sync_system', 'sync_task', 'import_concept_chunk', 'import_concept_reduce',
-    'import_completeness_check', 'import_scenes_task', 'cover_task', 'cover_improve_task'];
+    'import_completeness_check', 'cover_task', 'cover_improve_task'];
   const oldKeys = ['chat_system', 'scene_style', 'scene_task', 'humanize', 'style_analysis_system',
     'style_analysis_task', 'edit_rewrite', 'edit_shorten', 'edit_continue', 'edit_improve', 'edit_check'];
   const keys = promptList.map((p) => p.key);
-  // Критерий фазы 2 — присутствие её ключей (11 фазы 1 + 8 новых, включая
+  // Критерий фазы 2 — присутствие её ключей (11 фазы 1 + 7 новых, включая
   // import_completeness_check из WP-D «импорт больших книг», 20.12.2026).
+  // import_scenes_task удалён 27.12.2026 (разбивка на сцены по «***» без ИИ).
   // Фаза 3 (WP17) добавила narration_tag; локальная генерация (22.12.2026) —
-  // image_translate (перевод описания для ComfyUI/FLUX) — всего в реестре 21.
-  check('промпты: ключи фазы 2 в реестре (11 + 8 новых; + narration_tag и image_translate = 21)',
-    promptList.length === 21 && newKeys.every((k) => keys.includes(k)) && oldKeys.every((k) => keys.includes(k)),
+  // image_translate (перевод описания для ComfyUI/FLUX) — всего в реестре 20.
+  check('промпты: ключи фазы 2 в реестре (11 + 7 новых; + narration_tag и image_translate = 20)',
+    promptList.length === 20 && newKeys.every((k) => keys.includes(k)) && oldKeys.every((k) => keys.includes(k)),
     `count=${promptList.length}`);
 
   const navSettings = await clickNav('Настройки');

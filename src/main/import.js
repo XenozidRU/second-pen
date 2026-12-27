@@ -2,7 +2,7 @@
 // ============================================================================
 // «Второе перо» — Мастер импорта книги — WP11 (ПЛАН фазы 2 §3, ТЗ 5.2, 7.3, §6)
 //
-// Четыре последовательных шага (вкладка «Импорт» в базе знаний книги):
+// Три последовательных шага (вкладка «Импорт» в базе знаний книги):
 //   1. Импорт текста: выбор файла TXT/MD/DOCX (диалог — в main), определение
 //      кодировки (UTF-8 / Windows-1251), собственный парсер DOCX через
 //      node:zlib (zip + word/document.xml, без новых зависимостей — О3),
@@ -16,20 +16,22 @@
 //      meta (import.draft.<bookId>, решение О7); в базу знаний книги пишется
 //      ТОЛЬКО после подтверждения автора (applyDraft через репозитории
 //      concept/world/characters/plotline).
-//   3. Разбиение на главы: регулярные выражения («Глава N», «Chapter N»,
-//      «Пролог/Эпилог», markdown #/##, строки ЗАГЛАВНЫМИ, нумерованные
-//      заголовки) + предпросмотр с ручной доводкой. Каждой главе — одна
-//      сцена (structure.saveScene, TipTap JSON + текст, счётчики слов).
-//      Повтор шага: вопрос «Заменить существующую структуру?» — старые сцены
-//      бэкапятся (см. backupScenes), акты/главы/сцены пересоздаются; сюжетные
-//      линии СОХРАНЯЮТСЯ (фикс п.24 хэндоффа 15.12.2026: раньше замена удаляла
-//      все линии, включая созданные на шаге 2, а диалог предупреждал только
-//      про сцены).
-//   4. Разбивка глав на сцены: мультивыбор глав → ИИ (промпт
-//      import_scenes_task) возвращает сцены (название, синопсис, сюжетная
-//      линия, startText — дословное начало сцены) → предпросмотр →
-//      подтверждение → текст главы распределяется по сценам по границам
-//      startText; каждая сцена сохраняется через structure.saveScene.
+//   3. Разбиение на главы и сцены (объединённый шаг, решение 27.12.2026):
+//      главы — регулярные выражения («Глава N», «Chapter N», «Пролог/Эпилог»,
+//      markdown #/##, строки ЗАГЛАВНЫМИ, нумерованные заголовки) — та же
+//      логика splitChapters, что и в единицах анализа шага 2 (отдельный этап
+//      «Разбиение на главы» удалён как дублирующий: разбиение на главы уже
+//      происходит в начале анализа). Сцены — простое детерминированное
+//      разбиение по строкам-разделителям «***» (3+ звёздочки; допустимы
+//      экранирование \*\*\* и пробелы вокруг); в главе без разделителей —
+//      одна сцена на всю главу. Предпросмотр с ручной доводкой глав; сцены
+//      пересчитываются из итогового текста глав при применении. Повтор шага:
+//      вопрос «Заменить существующую структуру?» — старые сцены бэкапятся
+//      (см. backupScenes), акты/главы/сцены пересоздаются; сюжетные линии
+//      СОХРАНЯЮТСЯ (фикс п.24 хэндоффа 15.12.2026).
+//      (Шаг 4 «Разбивка на сцены» с ИИ-промптом import_scenes_task удалён
+//      27.12.2026 по решению заказчика: в его книгах новая сцена всегда
+//      начинается с «***», сложные алгоритмы не нужны.)
 //
 // import_job: строка на каждый запуск шага (step, source_path, статус
 // pending/running/done/error); повтор любого шага разрешён; журнал шагов
@@ -41,9 +43,10 @@
 //     ON DELETE CASCADE (schema_library.sql), поэтому версии исчезали бы
 //     вместе с удаляемыми сценами. Снимки scene_version с origin='import'
 //     при этом не создаются — они были бы заведомо удалены.
-//   • Назначение сюжетной линии сцене (шаг 4) показывается в предпросмотре,
-//     но в БД не сохраняется: у таблицы scene нет plotline_id, а линия
-//     определяется цепочкой scene → chapter → act → plotline.
+//   • Назначение сюжетной линии сцене было частью удалённого шага 4 (ИИ-
+//     разбивка на сцены, 27.12.2026); сейчас сцены создаются по «***» без
+//     привязки к линиям. Линия определяется цепочкой scene → chapter →
+//     act → plotline (у таблицы scene нет plotline_id).
 //
 // Модуль не зависит от Electron (диалог файла внедряется через configure).
 // ============================================================================
@@ -66,8 +69,6 @@ const CHUNK_SIZE = 50000;
 const MIN_TEXT_CHARS = 200;
 /** Максимальный объём импортируемого текста (знаков). */
 const MAX_TEXT_CHARS = 3000000;
-/** Текст главы, передаваемый модели на шаге 4 (знаков; дальше — обрезка). */
-const MAX_CHAPTER_TEXT = 60000;
 /** Порог размера JSON результатов чанков для упаковки в группы слияния (знаков).
  *  Вход каждого вызова слияния не превышает этот размер (WP-C: упаковка в группы
  *  вместо строгого деления пополам — меньше вызовов при том же контроле входа). */
@@ -98,10 +99,6 @@ const CONCEPT_FIELDS = [
 const RETRY_HINT_ANALYSIS =
   'Твой ответ не распознан как JSON. Верни СТРОГО JSON-объект с ключами concept, categories, ' +
   'characters, plotlines — без markdown-ограждения, без пояснений и без текста до или после JSON.';
-
-const RETRY_HINT_SCENES =
-  'Твой ответ не распознан как JSON. Верни СТРОГО JSON-объект с ключом scenes — без ' +
-  'markdown-ограждения, без пояснений и без текста до или после JSON.';
 
 /** @type {import('better-sqlite3').Database | null} */
 let dbh = null;
@@ -430,10 +427,12 @@ function importText(bookId, filePath) {
     );
     // Отладка №5: пустая книга (нет глав/актов/сцен) заполняется сразу — текст
     // разбивается на главы по разметке файла («Глава 1», «Глава 01»,
-    // «Пролог/Эпилог», markdown-заголовки и т.д.) и создаётся как структура
-    // (глава = одна сцена). Заголовки не найдены — весь текст становится одной
-    // главой, чтобы книга не оставалась пустой. Книга со структурой не
-    // трогается: главы создаются только через шаг 3 с предпросмотром.
+    // «Пролог/Эпилог», markdown-заголовки и т.д.) и создаётся как структура;
+    // главы разбиваются на сцены по разделителям «***» (решение 27.12.2026 —
+    // та же логика applyChapters, что и на шаге 3). Заголовки не найдены —
+    // весь текст становится одной главой, чтобы книга не оставалась пустой.
+    // Книга со структурой не трогается: главы создаются только через шаг 3
+    // с предпросмотром.
     let chaptersCreated = 0;
     let scenesCreated = 0;
     const counts = structureCounts(bid);
@@ -1865,19 +1864,87 @@ function splitChapters(text) {
   return chapters;
 }
 
-/** Предпросмотр разбиения для шага 3 (с доводкой в UI). */
+/**
+ * Распознавание строки-разделителя сцен. Разделитель — строка, состоящая
+ * только из звёздочек (3 и больше), с возможными пробелами и обратными
+ * слешами-экранирования: «***», «****», «\*\*\*», «* * *». Иная комбинация
+ * (звёздочки в тексте строки, 1–2 звёздочки) разделителем НЕ считается.
+ * @param {string} rawLine
+ * @returns {boolean}
+ */
+function isSceneSeparator(rawLine) {
+  const t = String(rawLine || '')
+    .replace(/\\/g, '')
+    .replace(/\s+/g, '');
+  return /^\*{3,}$/.test(t);
+}
+
+/**
+ * Простое детерминированное разбиение текста главы на сцены по строкам-
+ * разделителям «***» (решение заказчика 27.12.2026: в его книгах новая
+ * сцена всегда начинается с «***», ИИ-алгоритмы не нужны). Текст до первого
+ * разделителя — первая сцена; строка-разделитель в текст сцены не входит;
+ * идущие подряд разделители (пустые сцены) пропускаются; в тексте без
+ * разделителей — одна сцена на весь текст. Пустой текст → [].
+ * @param {string} chapterText
+ * @returns {string[]} тексты сцен (в порядке в тексте, обрезаны по краям)
+ */
+function splitScenes(chapterText) {
+  const s = String(chapterText || '').replace(/\r\n?/g, '\n');
+  if (!s.trim()) return [];
+  const scenes = [];
+  let cur = [];
+  for (const line of s.split('\n')) {
+    if (isSceneSeparator(line)) {
+      const part = cur.join('\n').trim();
+      if (part) scenes.push(part);
+      cur = [];
+    } else {
+      cur.push(line);
+    }
+  }
+  const tail = cur.join('\n').trim();
+  if (tail) scenes.push(tail);
+  return scenes;
+}
+
+/** Краткий синопсис сцены для предпросмотра и записи в БД: первая непустая
+ *  строка сцены, обрезанная до 200 знаков. */
+function sceneSynopsis(sceneText) {
+  const line = String(sceneText || '')
+    .split('\n')
+    .map((l) => l.trim())
+    .find(Boolean);
+  return clip(line || '', 200);
+}
+
+/** Предпросмотр разбиения для шага 3 (с доводкой в UI): главы со сценами.
+ *  Сцены — разбиение текста главы по разделителям «***» (splitScenes);
+ *  при применении сцена пересчитывается из итогового текста главы. */
 function splitForPreview(bookId) {
   requireReady();
   const bid = requireBook(Number(bookId));
   const text = getImportedText(bid);
-  return splitChapters(text).map((c, i) => ({
-    index: i,
-    title: c.title,
-    text: c.text,
-    chars: c.text.trim().length,
-    words: structure.countWords(c.text),
-    preview: clip(c.text.trim().replace(/\n+/g, ' '), 200)
-  }));
+  return splitChapters(text).map((c, i) => {
+    const sceneTexts = splitScenes(c.text);
+    return {
+      index: i,
+      title: c.title,
+      text: c.text,
+      chars: c.text.trim().length,
+      words: structure.countWords(c.text),
+      preview: clip(c.text.trim().replace(/\n+/g, ' '), 200),
+      scenes: sceneTexts.map((st, si) => ({
+        index: si,
+        title: `Сцена ${si + 1}`,
+        text: st,
+        chars: st.length,
+        words: structure.countWords(st),
+        preview: clip(st.replace(/\n+/g, ' '), 200),
+        synopsis: sceneSynopsis(st)
+      }))
+    };
+  });
 }
 
 /**
@@ -1902,7 +1969,10 @@ function backupScenes(bid, reason, chapterIds = null) {
 }
 
 /**
- * Применение глав (шаг 3): каждая глава → одна сцена с текстом главы.
+ * Применение глав (шаг 3): каждая глава разбивается на сцены по строкам-
+ * разделителям «***» (splitScenes); главе без разделителей — одна сцена с
+ * текстом главы (пустой главе — одна пустая сцена, как и раньше). Сцена:
+ * название «Сцена N» внутри главы, синопсис — первая строка сцены.
  * Глава требует act (act_id NOT NULL), act — plotline: главы кладём в
  * «Основная линия» + «Акт 1» (создаём при отсутствии, переиспользуем если
  * уже есть). При replace=true существующая структура глав сначала бэкапится,
@@ -1950,283 +2020,20 @@ function applyChapters(bookId, chaptersInput, replace = false) {
     let scenes = 0;
     for (const ch of cleaned) {
       const chapter = structure.createChapter(act.id, ch.title, '');
-      const scene = structure.createScene(chapter.id, ch.title, '');
-      structure.saveScene(scene.id, aiCore.textToTipTapJson(ch.text), ch.text);
-      scenes++;
+      // Сцены главы — разбиение по «***»; без разделителей глава остаётся
+      // одной сценой (пустая глава — одна пустая сцена, прежнее поведение).
+      const sceneTexts = splitScenes(ch.text);
+      const parts = sceneTexts.length ? sceneTexts : [ch.text];
+      parts.forEach((st, si) => {
+        const scene = structure.createScene(chapter.id, `Сцена ${si + 1}`, sceneSynopsis(st));
+        structure.saveScene(scene.id, aiCore.textToTipTapJson(st), st);
+        scenes++;
+      });
     }
     finishJob(job.id, 'done');
     // plotlines: число сюжетных линий на момент начала операции — все они
     // сохранены (фикс п.24); UI использует это для прозрачного отчёта.
     return { chapters: cleaned.length, scenes, replaced, plotlines: counts.plotlines };
-  } catch (e) {
-    finishJob(job.id, 'error');
-    throw e;
-  }
-}
-
-// --- Шаг 4: разбивка глав на сцены -------------------------------------------------------
-
-function chapterText(chapterId) {
-  const rows = dbh
-    .prepare('SELECT content_text FROM scene WHERE chapter_id = ? ORDER BY sort_order, id')
-    .all(Number(chapterId));
-  return rows
-    .map((r) => String(r.content_text || ''))
-    .filter((t) => t.trim())
-    .join('\n\n');
-}
-
-/** Нормализация списка сцен из ответа модели. */
-function normalizeSceneList(raw) {
-  const arr = Array.isArray(raw && raw.scenes) ? raw.scenes : [];
-  return arr
-    .slice(0, 60)
-    .map((sc) => ({
-      title: normStr(sc && sc.title, 200),
-      synopsis: normStr(sc && sc.synopsis, 2000),
-      plotline: normStr(sc && sc.plotline, 200),
-      startText: normStr(sc && sc.startText, 200)
-    }))
-    .filter((sc) => sc.title || sc.synopsis || sc.startText);
-}
-
-/** Цитата → regex с гибкими пробелами (для поиска границ сцен). */
-function quoteToRegex(q) {
-  const parts = String(q || '').split(/\s+/).filter(Boolean);
-  if (!parts.length) return null;
-  const esc = parts.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  try {
-    return new RegExp(esc.join('\\s+'), 'g');
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Распределение текста главы по сценам по границам startText.
- * Первая сцена всегда начинается с начала главы (текст главы начинается
- * с неё; возможное вступление попадает в первую сцену — текст не теряется).
- * Границы ищутся последовательно (каждая следующая — только после найденной
- * предыдущей), поэтому порядок сцен в тексте сохраняется. Найденная граница
- * тянет сцену до следующей границы или до конца текста. Граница не найдена →
- * пустая сцена + предупреждение.
- * @returns {string[]} тексты сцен (в порядке входа)
- */
-function distributeText(fullText, scenes, warnings, chapterTitle) {
-  const texts = new Array(scenes.length).fill('');
-  const src = String(fullText || '');
-  if (!src.trim() || !scenes.length) return texts;
-  const found = [-1]; // found[i] — позиция начала сцены i (-1 не найдена)
-  let from = 0;
-  for (let i = 1; i < scenes.length; i++) {
-    const q = String(scenes[i].startText || '').trim();
-    const re = q ? quoteToRegex(q) : null;
-    if (!re) {
-      found.push(-1);
-      warnings.push(
-        `Глава «${chapterTitle}»: у сцены «${clip(scenes[i].title || String(i + 1), 40)}» нет распознанного начала текста`
-      );
-      continue;
-    }
-    re.lastIndex = from;
-    const m = re.exec(src);
-    if (m) {
-      found.push(m.index);
-      from = m.index + Math.min(q.length, m[0].length);
-    } else {
-      found.push(-1);
-      warnings.push(
-        `Глава «${chapterTitle}»: начало сцены «${clip(q, 40)}» не найдено в тексте главы`
-      );
-    }
-  }
-  for (let i = 0; i < scenes.length; i++) {
-    if (i === 0) {
-      const next = found.slice(1).find((p) => p >= 0);
-      texts[0] = src.slice(0, next !== undefined ? next : src.length).trim();
-    } else if (found[i] >= 0) {
-      let next = -1;
-      for (let j = i + 1; j < scenes.length; j++) {
-        if (found[j] > found[i]) {
-          next = found[j];
-          break;
-        }
-      }
-      texts[i] = src.slice(found[i], next >= 0 ? next : src.length).trim();
-    }
-    // found[i] < 0 → сцена остаётся пустой (предупреждение выше)
-  }
-  return texts;
-}
-
-/**
- * Шаг 4, фаза предпросмотра: ИИ разбивает выбранные главы на сцены.
- * Возвращает предложения (в БД ничего не пишется). Ошибка на главе →
- * предупреждение, остальные главы обрабатываются.
- * @param {number} bookId
- * @param {number[]} chapterIds
- */
-async function runStep4(bookId, chapterIds) {
-  requireReady();
-  const bid = requireBook(Number(bookId));
-  if (activeRuns.has(bid)) {
-    throw new Error('Другая ИИ-операция уже выполняется — дождитесь завершения или остановите её');
-  }
-  const ids = (Array.isArray(chapterIds) ? chapterIds : [])
-    .map(Number)
-    .filter((n) => Number.isFinite(n) && n > 0);
-  if (!ids.length) throw new Error('Выберите хотя бы одну главу');
-  const counts = structureCounts(bid);
-  if (!counts.chapters) throw new Error('В книге нет глав — выполните шаг 3');
-
-  const ctrl = new AbortController();
-  activeRuns.set(bid, { ctrl, step: 4 });
-  const warnings = [];
-  const proposals = [];
-  let rp = null;
-  let model = '';
-  let usageLogged = false;
-  try {
-    rp = aiCore.resolveChatProvider();
-    model = await resolveModel(rp);
-    const streamOpts = {
-      provider: rp.provider,
-      apiKey: rp.apiKey,
-      baseUrl: rp.provider === 'ollama' ? ollamaBaseUrl : rp.baseUrl,
-      model,
-      reasoningLevel: rp.cfg.reasoning_level,
-      signal: ctrl.signal
-    };
-    const plotlines = dbh
-      .prepare('SELECT name FROM plotline WHERE book_id = ? ORDER BY sort_order, id')
-      .all(bid);
-    const linesText = plotlines.length
-      ? plotlines.map((p) => `- ${p.name}`).join('\n')
-      : '(событий нет — оставляйте plotline пустой)';
-    const chapters = dbh
-      .prepare('SELECT id, title FROM chapter WHERE book_id = ? ORDER BY sort_order, id')
-      .all(bid);
-    const byId = new Map(chapters.map((c) => [c.id, c]));
-
-    let done = 0;
-    for (const id of ids) {
-      if (ctrl.signal.aborted) throw abortError();
-      done++;
-      sendToWindow('import:progress', {
-        bookId: bid,
-        step: 4,
-        phase: 'chapter',
-        current: done,
-        total: ids.length
-      });
-      const ch = byId.get(id);
-      if (!ch) {
-        warnings.push(`Глава ${id} не найдена — пропущена`);
-        continue;
-      }
-      const text = chapterText(ch.id);
-      if (!text.trim()) {
-        warnings.push(`Глава «${ch.title}»: нет текста — пропущена`);
-        continue;
-      }
-      let clipped = text;
-      if (text.length > MAX_CHAPTER_TEXT) {
-        clipped = text.slice(0, MAX_CHAPTER_TEXT);
-        warnings.push(
-          `Глава «${ch.title}»: текст длиннее ${MAX_CHAPTER_TEXT} знаков — разбивался по первой части`
-        );
-      }
-      const task = promptsRepo.render('import_scenes_task', {
-        'глава': ch.title,
-        'текст главы': clipped,
-        'линии': linesText
-      });
-      const logIt = (messages, res, ok) => {
-        logUsage(bid, rp, model, messages, res, ok);
-        usageLogged = true;
-      };
-      const raw = await chatJsonOnce(streamOpts, task, RETRY_HINT_SCENES, logIt);
-      if (!raw) {
-        warnings.push(`Глава «${ch.title}»: модель не вернула корректный JSON — глава пропущена`);
-        continue;
-      }
-      const scenes = normalizeSceneList(raw);
-      if (!scenes.length) {
-        warnings.push(`Глава «${ch.title}»: сцены не распознаны — глава пропущена`);
-        continue;
-      }
-      proposals.push({ chapterId: ch.id, chapterTitle: ch.title, scenes });
-    }
-    if (ctrl.signal.aborted) throw abortError();
-    return { proposals, warnings };
-  } catch (e) {
-    const aborted = isAbort(ctrl, e);
-    if (!usageLogged) {
-      aiSettings.logUsage({
-        bookId: bid,
-        subsystem: 'import',
-        provider: (rp && rp.provider) || 'openrouter',
-        model: model || '',
-        promptTokens: 0,
-        completionTokens: 0,
-        ok: aborted
-      });
-    }
-    if (aborted) throw new Error('Разбивка на сцены остановлена');
-    throw e;
-  } finally {
-    activeRuns.delete(bid);
-  }
-}
-
-/**
- * Шаг 4, фаза применения: создание сцен внутри глав по предложениям
- * (после подтверждения автора). Сцены глав бэкапятся и заменяются.
- * @param {number} bookId
- * @param {{ chapterId: number, scenes: object[] }[]} proposalsInput
- */
-function applyScenes(bookId, proposalsInput) {
-  requireReady();
-  const bid = requireBook(Number(bookId));
-  const list = Array.isArray(proposalsInput) ? proposalsInput : [];
-  if (!list.length) throw new Error('Нечего применять — список предложений пуст');
-  const job = startJob(bid, 4, (getImportInfo(bid) || {}).sourcePath || null);
-  const warnings = [];
-  let chaptersApplied = 0;
-  let scenesCreated = 0;
-  try {
-    const chapterIds = list.map((p) => Number(p && p.chapterId)).filter((n) => Number.isFinite(n) && n > 0);
-    backupScenes(bid, 'Бэкап перед разбивкой на сцены (шаг 4 импорта)', chapterIds);
-    for (const p of list) {
-      const ch = dbh
-        .prepare('SELECT id, title FROM chapter WHERE id = ? AND book_id = ?')
-        .get(Number(p && p.chapterId), bid);
-      if (!ch) {
-        warnings.push(`Глава ${p && p.chapterId} не найдена — пропущена`);
-        continue;
-      }
-      const scenes = normalizeSceneList(p);
-      if (!scenes.length) {
-        warnings.push(`Глава «${ch.title}»: сцены не распознаны — пропущена`);
-        continue;
-      }
-      const fullText = chapterText(ch.id);
-      const oldScenes = dbh
-        .prepare('SELECT id FROM scene WHERE chapter_id = ? ORDER BY sort_order, id')
-        .all(ch.id);
-      for (const os of oldScenes) structure.deleteScene(os.id);
-      const ranges = distributeText(fullText, scenes, warnings, ch.title);
-      scenes.forEach((sc, i) => {
-        const text = ranges[i] || '';
-        const scene = structure.createScene(ch.id, sc.title || `Сцена ${i + 1}`, sc.synopsis);
-        structure.saveScene(scene.id, aiCore.textToTipTapJson(text), text);
-        scenesCreated++;
-      });
-      chaptersApplied++;
-    }
-    finishJob(job.id, 'done');
-    metaSet(scenesAppliedKey(bid), new Date().toISOString());
-    return { chapters: chaptersApplied, scenes: scenesCreated, warnings };
   } catch (e) {
     finishJob(job.id, 'error');
     throw e;
@@ -2290,8 +2097,6 @@ function registerIpc(ipcMain) {
   ipcMain.handle('import:apply-chapters', (_e, bookId, chapters, replace) =>
     applyChapters(bookId, chapters, replace)
   );
-  ipcMain.handle('import:propose-scenes', (_e, bookId, chapterIds) => runStep4(bookId, chapterIds));
-  ipcMain.handle('import:apply-scenes', (_e, bookId, proposals) => applyScenes(bookId, proposals));
 }
 
 module.exports = {
@@ -2309,14 +2114,14 @@ module.exports = {
   getDraft,
   draftMatches,
   applyDraft,
-  // Шаг 3
+  // Шаг 3 (главы и сцены)
   splitChapters,
+  splitScenes,
+  isSceneSeparator,
+  sceneSynopsis,
   splitForPreview,
   applyChapters,
   detectChapterHeading,
-  // Шаг 4
-  runStep4,
-  applyScenes,
   // Состояние
   getState,
   getImportedText,
@@ -2329,10 +2134,7 @@ module.exports = {
   buildAnalysisUnits,
   textFingerprint,
   packIntoGroups,
-  distributeText,
-  quoteToRegex,
   normalizeAnalysis,
-  normalizeSceneList,
   CHUNK_SIZE,
   MIN_TEXT_CHARS,
   MAX_TEXT_CHARS,

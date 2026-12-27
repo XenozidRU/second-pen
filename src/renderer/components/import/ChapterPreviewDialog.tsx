@@ -2,10 +2,13 @@ import { useMemo, useState } from 'react';
 import Dialog from '../Dialog';
 import type { ImportChapterPreview } from '../../api';
 
-// Диалог «Предпросмотр разбиения на главы» (WP11, шаг 3): автоматическое
-// разбиение с ручной доводкой — переименование, объединение с следующей,
-// разбив надвое, добавление и удаление глав. В книгу пишется только после
-// нажатия «Создать структуру» (подтверждение замены — на стороне вкладки).
+// Диалог «Предпросмотр разбиения на главы и сцены» (WP11, шаг 3):
+// автоматическое разбиение с ручной доводкой — переименование, объединение с
+// следующей, разбив надвое, добавление и удаление глав. Сцены каждой главы
+// показываются по разделителям «***» и пересчитываются при правке текста
+// главы (зеркало splitScenes из main/import.js — только для отображения;
+// при создании структуры сцены пересчитывает main). В книгу пишется только
+// после нажатия «Создать структуру» (подтверждение замены — на стороне вкладки).
 
 interface EditableChapter {
   title: string;
@@ -16,6 +19,32 @@ function wordCount(text: string): number {
   const t = text.trim();
   if (!t) return 0;
   return t.split(/\s+/).length;
+}
+
+/** Строка-разделитель сцен: только звёздочки (3+), допустимы \ и пробелы.
+ *  Зеркало isSceneSeparator из main/import.js. */
+function isSceneSeparatorLine(line: string): boolean {
+  const t = line.replace(/\\/g, '').replace(/\s+/g, '');
+  return /^\*{3,}$/.test(t);
+}
+
+/** Разбиение текста главы на сцены по «***» — зеркало splitScenes из
+ *  main/import.js (только для предпросмотра). */
+function splitScenesLocal(text: string): string[] {
+  const scenes: string[] = [];
+  let cur: string[] = [];
+  for (const line of String(text || '').replace(/\r\n?/g, '\n').split('\n')) {
+    if (isSceneSeparatorLine(line)) {
+      const part = cur.join('\n').trim();
+      if (part) scenes.push(part);
+      cur = [];
+    } else {
+      cur.push(line);
+    }
+  }
+  const tail = cur.join('\n').trim();
+  if (tail) scenes.push(tail);
+  return scenes;
 }
 
 /** Разделить текст надвое: по границе абзаца, ближайшей к середине. */
@@ -116,12 +145,19 @@ export default function ChapterPreviewDialog({
 
   const totalWords = useMemo(() => items.reduce((acc, c) => acc + wordCount(c.text), 0), [items]);
 
+  const totalScenes = useMemo(
+    () => items.reduce((acc, c) => acc + Math.max(splitScenesLocal(c.text).length, 1), 0),
+    [items]
+  );
+
   return (
-    <Dialog title="Предпросмотр: разбиение на главы" onClose={busy ? () => undefined : onClose} wide>
+    <Dialog title="Предпросмотр: разбиение на главы и сцены" onClose={busy ? () => undefined : onClose} wide>
       <p className="panel-hint">
-        Найдено глав: {items.length} · всего слов: {totalWords.toLocaleString('ru-RU')}. Проверьте
-        названия и границы — при необходимости переименуйте, объедините, разбей или добавьте главы
-        вручную.
+        Найдено глав: {items.length} · сцен: {totalScenes} · всего слов:{' '}
+        {totalWords.toLocaleString('ru-RU')}. Проверьте названия и границы — при необходимости
+        переименуйте, объедините, разбей или добавьте главы вручную. Сцены каждой главы
+        разбиваются по строкам-разделителям «***» и пересчитываются при правке текста главы; в
+        главе без разделителей — одна сцена на всю главу.
       </p>
 
       {items.length === 0 && (
@@ -131,7 +167,9 @@ export default function ChapterPreviewDialog({
       )}
 
       <div className="import__chapter-list">
-        {items.map((c, idx) => (
+        {items.map((c, idx) => {
+          const scenes = splitScenesLocal(c.text);
+          return (
           <div key={idx} className="import__chapter-row">
             <div className="row row--between">
               <input
@@ -144,13 +182,32 @@ export default function ChapterPreviewDialog({
               />
               <span className="panel-hint">
                 {c.text.trim().length.toLocaleString('ru-RU')} знаков ·{' '}
-                {wordCount(c.text).toLocaleString('ru-RU')} слов
+                {wordCount(c.text).toLocaleString('ru-RU')} слов · сцен:{' '}
+                {Math.max(scenes.length, 1)}
               </span>
             </div>
             <p className="import__chapter-preview">
               {c.text.trim() ? c.text.trim().replace(/\n+/g, ' ').slice(0, 160) : '(пусто)'}
               {c.text.trim().length > 160 ? '…' : ''}
             </p>
+            {scenes.length > 0 && (
+              <details className="import__scene-list">
+                <summary className="panel-hint">
+                  Сцены главы ({scenes.length}) — по разделителям «***»
+                </summary>
+                <ol className="import__scene-items">
+                  {scenes.map((st, si) => (
+                    <li key={si} className="import__scene-item">
+                      <span className="import__scene-item-title">Сцена {si + 1}</span>{' '}
+                      <span className="panel-hint">
+                        {st.replace(/\n+/g, ' ').slice(0, 100)}
+                        {st.length > 100 ? '…' : ''}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              </details>
+            )}
             <div className="row">
               <button
                 type="button"
@@ -180,7 +237,8 @@ export default function ChapterPreviewDialog({
               </button>
             </div>
           </div>
-        ))}
+          );
+        })}
       </div>
 
       <div className="row row--between">

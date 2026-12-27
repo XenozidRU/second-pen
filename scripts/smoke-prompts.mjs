@@ -168,7 +168,8 @@ try {
   // ==========================================================================
   log('промпты: реестр и рендер');
   const all = prompts.list();
-  check('промпты: в реестре 21 шаблон', all.length === 21, `получено ${all.length}`);
+  // 27.12.2026: import_scenes_task удалён (разбивка на сцены по «***» без ИИ) — 20.
+  check('промпты: в реестре 20 шаблон', all.length === 20, `получено ${all.length}`);
   check(
     'промпты: у каждого есть поля и changed=false',
     all.every(
@@ -182,7 +183,9 @@ try {
   check('промпты: ключи синхронизации WP10 присутствуют',
     ['sync_system', 'sync_task'].every((k) => all.some((p) => p.key === k)));
   check('промпты: ключи импорта WP11 присутствуют',
-    ['import_concept_chunk', 'import_concept_reduce', 'import_scenes_task'].every((k) => all.some((p) => p.key === k)));
+    ['import_concept_chunk', 'import_concept_reduce'].every((k) => all.some((p) => p.key === k)));
+  check('промпты: import_scenes_task удалён (разбивка на сцены по «***», 27.12.2026)',
+    !all.some((p) => p.key === 'import_scenes_task'));
   check('промпты: ключ контроля полноты WP-D присутствует',
     all.some((p) => p.key === 'import_completeness_check'));
   const cpRender = prompts.render('import_completeness_check', {

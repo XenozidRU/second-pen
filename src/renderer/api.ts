@@ -2076,7 +2076,7 @@ export interface ImportAnalyzeOptions {
 export interface ImportProgressEvent {
   bookId: number;
   step: number;
-  phase: 'chunk' | 'reduce' | 'check' | 'chapter';
+  phase: 'chunk' | 'reduce' | 'check';
   current: number;
   total: number;
   /** WP-B: заголовок единицы анализа (главы) — для человекочитаемого прогресса. */
@@ -2111,6 +2111,18 @@ export interface ImportErrorEvent {
   stopped?: boolean;
 }
 
+/** Сцена в предпросмотре разбиения (шаг 3): результат разбиения текста главы
+ *  по строкам-разделителям «***» (решение 27.12.2026). */
+export interface ImportScenePreview {
+  index: number;
+  title: string;
+  text: string;
+  chars: number;
+  words: number;
+  preview: string;
+  synopsis: string;
+}
+
 /** Глава в предпросмотре разбиения (шаг 3), с данными для ручной доводки. */
 export interface ImportChapterPreview {
   index: number;
@@ -2119,26 +2131,10 @@ export interface ImportChapterPreview {
   chars: number;
   words: number;
   preview: string;
-}
-
-/** Сцена, предложенная ИИ на шаге 4. */
-export interface ImportSceneProposal {
-  title: string;
-  synopsis: string;
-  plotline: string;
-  startText: string;
-}
-
-/** Предложение разбивки одной главы на сцены (шаг 4, предпросмотр). */
-export interface ImportChapterProposal {
-  chapterId: number;
-  chapterTitle: string;
-  scenes: ImportSceneProposal[];
-}
-
-export interface ImportProposeResult {
-  proposals: ImportChapterProposal[];
-  warnings: string[];
+  /** Сцены главы (разбиение по «***»); пересчитываются при применении.
+   *  Optional: диалог предпросмотра пересобирает главы при ручной доводке
+   *  и показывает сцены, пересчитывая текст локально. */
+  scenes?: ImportScenePreview[];
 }
 
 export interface ImportApplyChaptersResult {
@@ -2147,12 +2143,6 @@ export interface ImportApplyChaptersResult {
   replaced: boolean;
   // Число сюжетных линий, сохранённых при применении структуры (фикс п.24).
   plotlines: number;
-}
-
-export interface ImportApplyScenesResult {
-  chapters: number;
-  scenes: number;
-  warnings: string[];
 }
 
 export interface ImportPickResult {
@@ -2190,11 +2180,6 @@ interface BookImportApi {
     chapters: { title: string; text: string }[],
     replace: boolean
   ) => Promise<ImportApplyChaptersResult>;
-  proposeScenes: (bookId: number, chapterIds: number[]) => Promise<ImportProposeResult>;
-  applyScenes: (
-    bookId: number,
-    proposals: ImportChapterProposal[]
-  ) => Promise<ImportApplyScenesResult>;
   onProgress: (callback: (payload: ImportProgressEvent) => void) => () => void;
   onDone: (callback: (payload: ImportDoneEvent) => void) => () => void;
   onError: (callback: (payload: ImportErrorEvent) => void) => () => void;
@@ -2239,7 +2224,7 @@ export const startImportAnalysis = (
   opts?: ImportAnalyzeOptions
 ): Promise<{ started: boolean; chunks: number }> => requireBookImport().analyze(bookId, opts);
 
-/** Остановка активной ИИ-операции импорта (шаг 2 или 4). */
+/** Остановка активной ИИ-операции импорта (шаг 2). */
 export const cancelImportRun = (bookId: number): Promise<{ stopped: boolean }> =>
   requireBookImport().cancel(bookId);
 
@@ -2256,28 +2241,18 @@ export const applyImportDraft = (
   selection: ImportDraftSelection
 ): Promise<ImportApplyResult> => requireBookImport().applyDraft(bookId, selection);
 
-/** Шаг 3: предпросмотр разбиения текста на главы (без записи в БД). */
+/** Шаг 3: предпросмотр разбиения текста на главы и сцены (без записи в БД).
+ *  Главы — по заголовкам; сцены — по строкам-разделителям «***». */
 export const splitImportChapters = (bookId: number): Promise<ImportChapterPreview[]> =>
   requireBookImport().splitChapters(bookId);
 
-/** Шаг 3: запись глав в структуру книги (каждой главе — одна сцена). */
+/** Шаг 3: запись глав и сцен в структуру книги (сцены пересчитываются из
+ *  итогового текста глав по разделителям «***»). */
 export const applyImportChapters = (
   bookId: number,
   chapters: { title: string; text: string }[],
   replace: boolean
 ): Promise<ImportApplyChaptersResult> => requireBookImport().applyChapters(bookId, chapters, replace);
-
-/** Шаг 4: ИИ-разбивка выбранных глав на сцены (предложение, без записи в БД). */
-export const proposeImportScenes = (
-  bookId: number,
-  chapterIds: number[]
-): Promise<ImportProposeResult> => requireBookImport().proposeScenes(bookId, chapterIds);
-
-/** Шаг 4: создание сцен внутри глав по подтверждённому предложению. */
-export const applyImportScenes = (
-  bookId: number,
-  proposals: ImportChapterProposal[]
-): Promise<ImportApplyScenesResult> => requireBookImport().applyScenes(bookId, proposals);
 
 export const onImportProgress = (
   callback: (payload: ImportProgressEvent) => void

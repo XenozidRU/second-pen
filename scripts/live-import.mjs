@@ -237,8 +237,11 @@ async function main() {
     }
     saveReport();
 
-    // --- Шаг 3: разбиение на главы (без ИИ) -----------------------------------
-    log(`[${ts()}] ШАГ 3: разбиение на главы`);
+    // --- Шаг 3: разбиение на главы и сцены (без ИИ, решение 27.12.2026) -------
+    // Главы — по заголовкам (та же логика, что в единицах анализа шага 2);
+    // сцены — по строкам-разделителям «***». ИИ-разбивка на сцены (бывший
+    // шаг 4, промпт import_scenes_task) удалена.
+    log(`[${ts()}] ШАГ 3: разбиение на главы и сцены`);
     t = Date.now();
     const previewAll = imp.splitForPreview(bid);
     // Репетиция показала: перед первой заголовком-главой остаётся фронтиспис
@@ -250,47 +253,18 @@ async function main() {
     if (dropped.length) {
       log(`  отброшено как фронтиспис/артефакт (как удаление в предпросмотре UI): ${dropped.map((c) => `«${c.title}» ${c.chars} зн.`).join(', ')}`);
     }
-    const chList = preview.map((c) => ({ title: c.title, chars: c.chars, words: c.words }));
-    log(`  глав к применению: ${preview.length}`);
-    for (const c of chList) log(`    «${c.title}» — ${c.chars} знаков, ${c.words} слов`);
+    const scenesTotal = preview.reduce((s, c) => s + Math.max(c.scenes.length, 1), 0);
+    const chList = preview.map((c) => ({ title: c.title, chars: c.chars, words: c.words, scenes: c.scenes.length }));
+    log(`  глав к применению: ${preview.length}, сцен по «***»: ${scenesTotal}`);
+    for (const c of chList) log(`    «${c.title}» — ${c.chars} знаков, ${c.words} слов, сцен: ${c.scenes}`);
     check('шаг 3: главы распознаны', preview.length >= 2, `${preview.length} глав`);
     // replace=true — как в UI: после применения черновика (шаг 2) структура уже
     // есть (сюжетные линии), мастер показывает диалог «Заменить структуру?» и
     // пользователь подтверждает (ImportTab.tsx: onApplyChapters → replaceAsk).
     const r3 = imp.applyChapters(bid, preview.map((c) => ({ title: c.title, text: c.text })), true);
-    report.steps.step3 = { chaptersFound: previewAll.length, droppedFrontMatter: dropped.map((c) => c.title), chapters: chList, applied: r3, ms: Date.now() - t };
+    report.steps.step3 = { chaptersFound: previewAll.length, droppedFrontMatter: dropped.map((c) => c.title), chapters: chList, scenesTotal, applied: r3, ms: Date.now() - t };
     log(`  применено: глав ${r3.chapters}, сцен ${r3.scenes}`);
-    check('шаг 3: структура применена', r3.chapters === preview.length && r3.scenes === preview.length, `глав ${r3.chapters}, сцен ${r3.scenes}`);
-    saveReport();
-
-    // --- Шаг 4: разбивка глав на сцены (реальная модель) ----------------------
-    const chapterIds = dbh.prepare('SELECT id FROM chapter WHERE book_id = ? ORDER BY sort_order, id').all(bid).map((r) => r.id);
-    log(`[${ts()}] ШАГ 4: разбивка на сцены для ${chapterIds.length} глав…`);
-    t = Date.now();
-    let proposals = [];
-    let warnings = [];
-    try {
-      const r4 = await imp.runStep4(bid, chapterIds);
-      proposals = r4.proposals;
-      warnings = r4.warnings;
-      report.steps.step4 = {
-        chapters: chapterIds.length,
-        proposedFor: proposals.length,
-        scenesTotal: proposals.reduce((s, p) => s + p.scenes.length, 0),
-        warnings,
-        ms: Date.now() - t
-      };
-      log(`  предложения получены за ${((Date.now() - t) / 1000).toFixed(0)} с: по ${proposals.length}/${chapterIds.length} глав, сцен всего ${report.steps.step4.scenesTotal}`);
-      for (const w of warnings) log(`  предупреждение: ${w}`);
-      check('шаг 4: сцены предложены хотя бы для половины глав', proposals.length >= Math.ceil(chapterIds.length / 2), `${proposals.length}/${chapterIds.length} глав, предупреждений: ${warnings.length}`);
-      const r4a = imp.applyScenes(bid, proposals);
-      report.steps.applyScenes = r4a;
-      log(`  сцены применены: ${JSON.stringify(r4a)}`);
-      check('шаг 4: применение сцен', !!r4a, JSON.stringify(r4a));
-    } catch (e) {
-      report.steps.step4 = { error: String(e.message || e), ms: Date.now() - t };
-      check('шаг 4: разбивка без ошибок', false, String(e.message || e));
-    }
+    check('шаг 3: структура применена (сцен не меньше глав)', r3.chapters === preview.length && r3.scenes >= preview.length, `глав ${r3.chapters}, сцен ${r3.scenes}`);
     saveReport();
   } catch (e) {
     log(`КРИТИЧЕСКАЯ ОШИБКА: ${e.stack || e}`);

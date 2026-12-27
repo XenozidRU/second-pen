@@ -279,10 +279,10 @@ contextBridge.exposeInMainWorld('api', {
       return () => ipcRenderer.removeListener('sync:error', handler);
     }
   },
-  // WP11 (план фазы 2 §3, ТЗ 5.2/7.3): мастер импорта книги — шаги 1–4.
+  // WP11 (план фазы 2 §3, ТЗ 5.2/7.3): мастер импорта книги — шаги 1–3.
   // Прогресс анализа приходит событием import:progress, завершение —
   // import:done, ошибки — import:error; запись в базу знаний книги только
-  // после подтверждения автора (applyDraft / applyChapters / applyScenes).
+  // после подтверждения автора (applyDraft / applyChapters).
   bookImport: {
     pickFile: () => ipcRenderer.invoke('import:pick-file'),
     importText: (bookId, filePath) => ipcRenderer.invoke('import:import-text', bookId, filePath),
@@ -299,8 +299,6 @@ contextBridge.exposeInMainWorld('api', {
     splitChapters: (bookId) => ipcRenderer.invoke('import:split-chapters', bookId),
     applyChapters: (bookId, chapters, replace) =>
       ipcRenderer.invoke('import:apply-chapters', bookId, chapters, replace),
-    proposeScenes: (bookId, chapterIds) => ipcRenderer.invoke('import:propose-scenes', bookId, chapterIds),
-    applyScenes: (bookId, proposals) => ipcRenderer.invoke('import:apply-scenes', bookId, proposals),
     onProgress: (callback) => {
       const handler = (_e, payload) => callback(payload);
       ipcRenderer.on('import:progress', handler);

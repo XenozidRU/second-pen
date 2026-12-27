@@ -12,8 +12,9 @@
 // в meta (решение О7), применение черновика через репозитории только после
 // подтверждения, статусы import_job, регулярки заголовков и разбиение на главы,
 // счётчики слов сцен, замена структуры с бэкапом в meta (сюжетные линии
-// при замене СОХРАНЯЮТСЯ — фикс п.24), разбивка на сцены
-// (распределение текста по границам startText), повтор шагов, отмена,
+// при замене СОХРАНЯЮТСЯ — фикс п.24), разбиение на сцены по строкам-
+// разделителям «***» (решение 27.12.2026: объединённый шаг «главы и сцены»,
+// ИИ-разбивка удалена), повтор шагов, отмена,
 // обновление существующих сущностей при применении черновика (21.12.2026:
 // режимы fill/replace, нормализация имён, дубли не создаются, лимиты слияния).
 //
@@ -168,26 +169,10 @@ const REDUCE_ANSWER = {
   plotlines: [{ name: 'Путь героя', description: 'Линия взросления Алисы' }]
 };
 
-/** Ответ на шаг 4: текст главы режется на 3 сцены; граница 3-й сцены — ложь. */
-function buildSceneAnswer(taskText) {
-  const m = taskText.match(/== Текст главы ==\n([\s\S]*?)\n\n== События книги ==/);
-  const text = m ? m[1] : 'Текст главы для разбивки на сцены.';
-  const mid = Math.floor(text.length / 2);
-  const startText = text.slice(mid, mid + 40).trim();
-  return {
-    scenes: [
-      { title: 'Сцена первая', synopsis: 'Завязка сцены.', plotline: '', startText: '' },
-      { title: 'Сцена вторая', synopsis: 'Развитие действия.', plotline: 'Путь героя', startText },
-      { title: 'Сцена третья', synopsis: 'Финал сцены.', plotline: '', startText: 'ЭТОГО ТЕКСТА В ГЛАВЕ НЕТ' }
-    ]
-  };
-}
-
 // --- Мок-сервер Ollama (NDJSON) --------------------------------------------------
 const mockState = {
   chunkCalls: 0,
   reduceCalls: 0,
-  sceneCalls: 0,
   badResponses: 0, // ответы не-JSON (для теста повторной попытки)
   failFirstChunk: false,
   // WP-B (тест чекпоинтов): провалить все ответы (и повтор) для единицы
@@ -207,7 +192,6 @@ const mockState = {
   failCheckThrowsCount: 0,
   lastReduceOptions: null, // options последнего запроса слияния (num_predict)
   lastMapOptions: null, // options последнего map-запроса (должно быть без num_predict)
-  lastSceneAnswer: null,
   // WP-D (тесты контроля полноты): ответ на запрос проверки (дополнения);
   // null — пустой ответ («ничего не упущено»).
   completenessAnswer: null,
@@ -318,7 +302,7 @@ const server = http.createServer((req, res) => {
         }
       }
 
-      // Маркеры задач импорта (см. промпты import_concept_chunk/reduce/scenes_task).
+      // Маркеры задач импорта (см. промпты import_concept_chunk/reduce).
       if (task.includes('== Фрагмент книги ==')) {
         mockState.chunkCalls++;
         mockState.lastMapOptions = json.options || null;
@@ -354,18 +338,9 @@ const server = http.createServer((req, res) => {
         mockState.lastReduceTask = task;
         return streamAnswer(REDUCE_ANSWER);
       }
-      if (task.includes('== Текст главы ==')) {
-        mockState.sceneCalls++;
-        const answer = buildSceneAnswer(task);
-        mockState.lastSceneAnswer = answer;
-        return streamAnswer(answer);
-      }
-      // Повторные попытки (RETRY_HINT_ANALYSIS / RETRY_HINT_SCENES).
+      // Повторная попытка (RETRY_HINT_ANALYSIS).
       if (task.includes('ключами concept')) {
         return streamAnswer(CHUNK_ANSWER);
-      }
-      if (task.includes('ключом scenes')) {
-        return streamAnswer(mockState.lastSceneAnswer || { scenes: [] });
       }
       write({ message: { role: 'assistant', content: '{}' }, done: false });
       return finish();
@@ -454,11 +429,13 @@ try {
   const bookC = library.createBook({ title: 'Импорт DOCX', seriesId: null });
   const bookD = library.createBook({ title: 'Импорт MD', seriesId: null });
   const bookE = library.createBook({ title: 'Импорт — ошибки', seriesId: null });
+  const bookG = library.createBook({ title: 'Импорт — сцены ***', seriesId: null });
 
   const txtPath = path.join(tmpDir, 'book-a.txt');
   const cpPath = path.join(tmpDir, 'book-b.txt');
   const docxPath = path.join(tmpDir, 'book-c.docx');
   const mdPath = path.join(tmpDir, 'book-d.md');
+  const scenesPath = path.join(tmpDir, 'book-g.txt');
 
   const txtUtf8 = [
     'Пролог',
@@ -495,6 +472,23 @@ try {
     'На перроне её ждал Борис. Он держал старый чемодан и улыбался так, будто они расстались всего на день. Вокзал гудел, но Алиса не замечала ничего вокруг.'
   ].join('\n');
   fs.writeFileSync(mdPath, mdText, 'utf8');
+
+  // Фикстура со сценами: главы по заголовкам, сцены — по разделителям «***»
+  // (решение 27.12.2026). Глава 1 — 2 сцены, Глава 2 — 1 сцена (без разделителя).
+  const scenesText = [
+    'Глава 1. Дорога',
+    '',
+    'Утром Алиса собрала дорожный мешок и вышла за ворота. Небо обещало дождь, но она шла вперёд, сжимая в кармане письмо незнакомца.',
+    '',
+    '***',
+    '',
+    'К полудню она вышла к реке. Вода была быстрой и холодной, а на противоположном берегу начинался древний лес, о котором шептались в деревне.',
+    '',
+    'Глава 2. Лес',
+    '',
+    'Лес встретил её тишиной и запахом хвои. Алиса шла по тропе, иногда останавливаясь, чтобы прочесть строки из письма.'
+  ].join('\n');
+  fs.writeFileSync(scenesPath, scenesText, 'utf8');
   log('фикстуры: записаны');
 
   // ==========================================================================
@@ -540,37 +534,29 @@ try {
   check('чанкинг: пустой текст → []', imp.chunkText('   ').length === 0);
   check('чанкинг: короткий текст → 1 чанк', imp.chunkText('абзац'.repeat(50)).length === 1);
 
-  // quoteToRegex / distributeText.
-  check('quoteToRegex: гибкие пробелы', imp.quoteToRegex('раз два\tтри') !== null && imp.quoteToRegex('раз два\tтри').test('раз\n  два три'));
-  check('quoteToRegex: спецсимволы экранированы', imp.quoteToRegex('a.b(c)').test('a.b(c)') && !imp.quoteToRegex('a.b(c)').test('axb(c)'));
+  // Разделители сцен «***» и простое разбиение (решение 27.12.2026).
+  check('разделитель: *** — да', imp.isSceneSeparator('***') === true);
+  check('разделитель: **** и ***** — да', imp.isSceneSeparator('****') === true && imp.isSceneSeparator('*****') === true);
+  check('разделитель: \\*\\*\\* (экранирование) — да', imp.isSceneSeparator('\\*\\*\\*') === true);
+  check('разделитель: с пробелами по краям — да', imp.isSceneSeparator('  ***  ') === true && imp.isSceneSeparator('\\* \\* \\*') === true);
+  check('разделитель: 1–2 звёздочки — нет', imp.isSceneSeparator('*') === false && imp.isSceneSeparator('**') === false);
+  check('разделитель: звёздочки в тексте строки — нет', imp.isSceneSeparator('текст *** конец') === false && imp.isSceneSeparator('***текст') === false);
+  check('разделитель: пустая строка — нет', imp.isSceneSeparator('') === false);
 
-  const w1 = [];
-  const t1 = imp.distributeText(
-    'Первая часть текста. Вторая часть текста здесь.',
-    [
-      { title: 'А', startText: '' },
-      { title: 'Б', startText: 'Вторая часть' }
-    ],
-    w1,
-    'Тест'
-  );
-  check('distribute: текст разложен по границам', t1.length === 2 && t1[0] === 'Первая часть текста.' && t1[1] === 'Вторая часть текста здесь.' && w1.length === 0, JSON.stringify(t1));
+  check('splitScenes: без разделителей — одна сцена', imp.splitScenes('Текст главы.\nВторая строка.').length === 1);
+  const sc1 = imp.splitScenes('Первая сцена.\n\n***\n\nВторая сцена.\n\n***\n\nТретья сцена.');
+  check('splitScenes: текст разбит по ***', sc1.length === 3 && sc1[0] === 'Первая сцена.' && sc1[1] === 'Вторая сцена.' && sc1[2] === 'Третья сцена.', JSON.stringify(sc1));
+  const sc2 = imp.splitScenes('***\nНачало с разделителя.');
+  check('splitScenes: разделитель в начале — первая сцена не пустая', sc2.length === 1 && sc2[0] === 'Начало с разделителя.', JSON.stringify(sc2));
+  const sc3 = imp.splitScenes('Текст.\n\n***\n***\n\nТекст2.');
+  check('splitScenes: подряд идущие разделители пропускаются', sc3.length === 2 && sc3[0] === 'Текст.' && sc3[1] === 'Текст2.', JSON.stringify(sc3));
+  check('splitScenes: звёздочки внутри строки — не разделитель', imp.splitScenes('Текст.***\n\nТекст2.').length === 1);
+  check('splitScenes: пустой текст → []', imp.splitScenes('   ').length === 0);
+  check('splitScenes: CRLF нормализуется', imp.splitScenes('А\r\n***\r\nБ').length === 2);
 
-  const w2 = [];
-  const t2 = imp.distributeText('Короткий текст главы.', [
-    { title: 'А', startText: '' },
-    { title: 'Б', startText: 'ОТСУТСТВУЕТ' }
-  ], w2, 'Тест');
-  check('distribute: граница не найдена → пустая сцена + предупреждение', t2[1] === '' && w2.length === 1 && /не найдено/.test(w2[0]));
+  check('синопсис сцены: первая строка, обрезка до 200 со многоточием', imp.sceneSynopsis('Первая строка\nвторая') === 'Первая строка' && imp.sceneSynopsis('ы'.repeat(500)).length === 201 && imp.sceneSynopsis('ы'.repeat(500)).endsWith('…') && imp.sceneSynopsis('') === '');
 
-  const w3 = [];
-  imp.distributeText('Текст.', [
-    { title: 'А', startText: '' },
-    { title: 'Б', startText: '   ' }
-  ], w3, 'Т');
-  check('distribute: пустой startText → предупреждение', w3.length === 1 && /нет распознанного/.test(w3[0]));
-
-  // normalizeAnalysis / normalizeSceneList.
+  // normalizeAnalysis.
   const na = imp.normalizeAnalysis({
     concept: { genre: 'а'.repeat(3000) },
     characters: [null, { name: '' }, { name: 'Герой', role: 'р'.repeat(500) }],
@@ -581,14 +567,6 @@ try {
   check('normalize: персонажи отфильтрованы и обрезаны', na.characters.length === 1 && na.characters[0].role.length === 300);
   check('normalize: описание линии обрезано до 1200', na.plotlines[0].description.length === 1200);
   check('normalize: categories не массив → []', na.categories.length === 0);
-
-  const manyScenes = { scenes: Array.from({ length: 70 }, (_, i) => ({ title: `Сцена ${i}`, synopsis: 's' })) };
-  check('список сцен: лимит 60 сцен', imp.normalizeSceneList(manyScenes).length === 60);
-  const clipped = imp.normalizeSceneList({
-    scenes: [{ title: 'ы'.repeat(500), synopsis: 'ы'.repeat(5000), plotline: 'ы'.repeat(500), startText: 'ы'.repeat(500) }]
-  })[0];
-  check('список сцен: лимиты полей', clipped.title.length === 200 && clipped.synopsis.length === 2000 && clipped.plotline.length === 200 && clipped.startText.length === 200);
-  check('список сцен: пустой объект → []', imp.normalizeSceneList({}).length === 0);
 
   // Регулярки заголовков (детектор).
   const headingCases = [
@@ -666,9 +644,14 @@ try {
   const rD = imp.importText(bookD.id, mdPath);
   check('шаг 1: MD импортирован', rD.encoding === 'utf-8' && rD.chars >= 200);
 
+  const rG = imp.importText(bookG.id, scenesPath);
+  check('шаг 1: книга со сценами *** импортирована', rG.encoding === 'utf-8' && rG.chars >= 200);
+
   // Отладка №5: пустая книга заполняется сразу на шаге 1 — главы создаются
-  // по разметке текста файла (заголовки «Пролог»/«Глава N»/markdown-заголовки).
+  // по разметке текста файла (заголовки «Пролог»/«Глава N»/markdown-заголовки),
+  // сцены — по разделителям «***» (решение 27.12.2026).
   check('№5: пустая книга заполняется (TXT: «Пролог» + «Глава 1» → 2 главы)', rA.chaptersCreated === 2 && rA.scenesCreated === 2, JSON.stringify(rA));
+  check('№5: сцены *** созданы при импорте (2 главы: 2 + 1 сцены = 3)', rG.chaptersCreated === 2 && rG.scenesCreated === 3, JSON.stringify(rG));
   check('№5: CP1251-книга заполнена (2 главы)', rB.chaptersCreated === 2 && rB.scenesCreated === 2, JSON.stringify(rB));
   check('№5: DOCX-книга заполнена («Глава 1. Дорога» → 1 глава)', rC.chaptersCreated === 1 && rC.scenesCreated === 1, JSON.stringify(rC));
   check('№5: MD-книга заполнена (2 главы по markdown-заголовкам)', rD.chaptersCreated === 2 && rD.scenesCreated === 2, JSON.stringify(rD));
@@ -1384,12 +1367,13 @@ try {
   );
 
   // ==========================================================================
-  // 7. Шаг 3: разбиение на главы, предпросмотр, замена с бэкапом
+  // 7. Шаг 3: разбиение на главы и сцены, предпросмотр, замена с бэкапом
   // ==========================================================================
-  log('шаг 3: главы');
+  log('шаг 3: главы и сцены');
   const preview = imp.splitForPreview(bookD.id);
   check('шаг 3: предпросмотр — 2 главы по markdown-заголовкам', preview.length === 2 && preview[0].title === 'Прибытие' && preview[1].title === 'Вокзал', JSON.stringify(preview.map((p) => p.title)));
   check('шаг 3: счётчики слов и знаков', preview.every((p) => p.words === structure.countWords(p.text) && p.chars === p.text.trim().length && p.preview.length > 0));
+  check('шаг 3: главы без *** — по одной сцене в предпросмотре', preview.every((p) => p.scenes.length === 1 && p.scenes[0].title === 'Сцена 1'));
 
   // Отладка №5: книга D была пуста — структура уже создана на шаге 1 импорта
   // (главы по markdown-заголовкам). applyChapters без замены здесь больше не
@@ -1423,7 +1407,7 @@ try {
   const backupRaw = dbh.prepare('SELECT value FROM meta WHERE key = ?').get(`import.backup.${bookD.id}`);
   check('шаг 3: бэкап сцен в meta (2 сцены)', !!backupRaw && Array.isArray(JSON.parse(backupRaw.value).scenes) && JSON.parse(backupRaw.value).scenes.length === 2);
 
-  // Возвращаем исходные главы для шага 4 (повтор шага 3 с заменой).
+  // Повтор шага 3 с заменой (возвращаем исходные главы).
   const backAgain = imp.applyChapters(bookD.id, preview.map((c) => ({ title: c.title, text: c.text })), true);
   check('шаг 3: повторный шаг 3 с заменой', backAgain.replaced === true && backAgain.chapters === 2);
 
@@ -1434,6 +1418,33 @@ try {
     emptyErr = e.message;
   }
   check('шаг 3: пустой список глав отклонён', /Список глав пуст/.test(emptyErr), emptyErr);
+
+  // Разбиение на сцены по «***» (решение 27.12.2026): книга G — 2 главы
+  // (в первой 2 сцены через разделитель, во второй — без разделителя).
+  const previewG = imp.splitForPreview(bookG.id);
+  check('шаг 3: предпросмотр сцен по *** (2 главы: 2 + 1 сцены)', previewG.length === 2 && previewG[0].scenes.length === 2 && previewG[1].scenes.length === 1, JSON.stringify(previewG.map((p) => p.scenes.length)));
+  check('шаг 3: сцены предпросмотра — названия и синопсисы', previewG[0].scenes[0].title === 'Сцена 1' && previewG[0].scenes[1].title === 'Сцена 2' && previewG[0].scenes[0].synopsis.startsWith('Утром Алиса') && previewG[0].scenes[1].synopsis.startsWith('К полудню'));
+  check('шаг 3: текст сцены не содержит строку-разделитель', previewG[0].scenes.every((s) => !s.text.split('\n').some((l) => imp.isSceneSeparator(l))));
+
+  const appliedG = imp.applyChapters(
+    bookG.id,
+    previewG.map((c) => ({ title: c.title, text: c.text })),
+    true
+  );
+  check('шаг 3: применение — 2 главы, 3 сцены', appliedG.chapters === 2 && appliedG.scenes === 3, JSON.stringify(appliedG));
+  const scenesG = dbh
+    .prepare('SELECT s.title, s.synopsis, s.content_text, s.word_count FROM scene s JOIN chapter c ON c.id = s.chapter_id WHERE c.book_id = ? ORDER BY s.id')
+    .all(bookG.id);
+  check(
+    'шаг 3: сцены в БД — названия «Сцена N», разделитель удалён',
+    scenesG.length === 3 &&
+      scenesG[0].title === 'Сцена 1' && scenesG[1].title === 'Сцена 2' && scenesG[2].title === 'Сцена 1' &&
+      scenesG[0].content_text.startsWith('Утром Алиса') &&
+      scenesG[1].content_text.startsWith('К полудню') &&
+      scenesG[2].content_text.startsWith('Лес встретил'),
+    JSON.stringify(scenesG.map((s) => [s.title, s.content_text.slice(0, 20)]))
+  );
+  check('шаг 3: word_count сцен по *** пересчитан', scenesG.every((r) => r.word_count === structure.countWords(r.content_text) && r.word_count > 0));
 
   // ==========================================================================
   // 7.5. Фикс п.24: замена структуры шага 3 СОХРАНЯЕТ сюжетные линии
@@ -1489,66 +1500,15 @@ try {
   );
 
   // ==========================================================================
-  // 8. Шаг 4: разбивка глав на сцены (предложение → применение → распределение)
-  // ==========================================================================
-  log('шаг 4: сцены');
-  const chRows = dbh.prepare('SELECT id FROM chapter WHERE book_id = ? ORDER BY sort_order, id').all(bookD.id);
-  const step4 = await imp.runStep4(bookD.id, chRows.map((r) => r.id));
-  check('шаг 4: предложения по обеим главам', step4.proposals.length === 2 && step4.proposals.every((p) => p.scenes.length === 3), JSON.stringify(step4.proposals.map((p) => p.scenes.length)));
-  check('шаг 4: в предпросмотре нет предупреждений', step4.warnings.length === 0, JSON.stringify(step4.warnings));
-  const prog4 = events.find((e) => e.ch === 'import:progress' && e.payload.bookId === bookD.id && e.payload.step === 4 && e.payload.phase === 'chapter');
-  check('шаг 4: событие прогресса по главам', !!prog4);
-  check('шаг 4: запросов к модели — по одному на главу', mockState.sceneCalls === 2, `sceneCalls=${mockState.sceneCalls}`);
-
-  let emptySelErr = '';
-  try {
-    imp.applyScenes(bookD.id, []);
-  } catch (e) {
-    emptySelErr = e.message;
-  }
-  check('шаг 4: пустой список отклонён', /Нечего применять/.test(emptySelErr), emptySelErr);
-
-  const appliedSc = imp.applyScenes(bookD.id, step4.proposals);
-  check('шаг 4: сцены созданы (2 главы, 6 сцен)', appliedSc.chapters === 2 && appliedSc.scenes === 6, JSON.stringify(appliedSc));
-  check('шаг 4: предупреждения о ненайденных границах (по одному на главу)', appliedSc.warnings.length === 2 && appliedSc.warnings.every((w) => /не найдено/.test(w)), JSON.stringify(appliedSc.warnings));
-
-  // Распределение текста по границам startText (глава «Вокзал» — вторая).
-  const secondAnswer = mockState.lastSceneAnswer;
-  const allScenes = dbh
-    .prepare('SELECT s.title, s.content_text, s.word_count FROM scene s JOIN chapter c ON c.id = s.chapter_id WHERE c.book_id = ? ORDER BY s.id')
-    .all(bookD.id);
-  const secondChapterScenes = allScenes.slice(3);
-  check('шаг 4: сцены второй главы созданы', secondChapterScenes.length === 3);
-  check('шаг 4: текст второй сцены начинается с её startText', secondChapterScenes[1].content_text.trim().startsWith(secondAnswer.scenes[1].startText), secondChapterScenes[1].content_text.slice(0, 60));
-  check('шаг 4: первая сцена — текст от начала главы', secondChapterScenes[0].content_text.trim().length > 50);
-  check('шаг 4: ненайденная граница → пустая сцена', secondChapterScenes[2].content_text.trim() === '');
-  check('шаг 4: word_count сцен пересчитан', allScenes.every((r) => r.word_count === structure.countWords(r.content_text)));
-  check('шаг 4: маркер scenesAppliedAt', !!imp.getState(bookD.id).scenesAppliedAt);
-  const job4 = dbh.prepare('SELECT status FROM import_job WHERE book_id = ? AND step = 4 ORDER BY id DESC LIMIT 1').get(bookD.id);
-  check('шаг 4: import_job done', job4 && job4.status === 'done');
-
-  // Повтор шага 4 (только предложение, без применения).
-  const step4b = await imp.runStep4(bookD.id, [chRows[0].id]);
-  check('шаг 4: повторный запуск одной главы', step4b.proposals.length === 1 && step4b.proposals[0].scenes.length === 3);
-
-  let noChapterErr = '';
-  try {
-    await imp.runStep4(bookE.id, [1]);
-  } catch (e) {
-    noChapterErr = e.message;
-  }
-  check('шаг 4: без глав — ошибка «выполните шаг 3»', /нет глав/.test(noChapterErr), noChapterErr);
-
-  // ==========================================================================
-  // 9. Журнал и состояние
+  // 8. Журнал и состояние
   // ==========================================================================
   log('журнал и состояние');
   const jobsOf = (bid, step) => dbh.prepare('SELECT status FROM import_job WHERE book_id = ? AND step = ?').all(bid, step).map((r) => r.status);
   check('журнал: книга A — 2×done (шаг 1) + done (шаг 2)', jobsOf(bookA.id, 1).length === 2 && jobsOf(bookA.id, 1).every((s) => s === 'done') && jobsOf(bookA.id, 2).includes('done'));
   check('журнал: книга C — шаг 2 pending после отмены', jobsOf(bookC.id, 2).includes('pending'));
   check('журнал: книга D — шаг 3: 3×done + error (повтор без подтверждения)', jobsOf(bookD.id, 3).filter((s) => s === 'done').length === 3 && jobsOf(bookD.id, 3).includes('error'));
-  check('журнал: книга D — шаг 4 done', jobsOf(bookD.id, 4).includes('done'));
-  check('журнал: getState возвращает jobs', Array.isArray(imp.getState(bookD.id).jobs) && imp.getState(bookD.id).jobs.length >= 5);
+  check('журнал: книга G — шаг 1 done (импорт со сценами ***)', jobsOf(bookG.id, 1).includes('done'));
+  check('журнал: getState возвращает jobs', Array.isArray(imp.getState(bookD.id).jobs) && imp.getState(bookD.id).jobs.length >= 4);
 
   log('завершён');
 } catch (e) {

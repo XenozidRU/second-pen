@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import * as api from '../../api';
 import type {
   BookView,
   ImportChapterPreview,
-  ImportChapterProposal,
   ImportDraft,
   ImportEstimate,
   ImportState
@@ -12,22 +11,25 @@ import Dialog from '../Dialog';
 import { ConfirmDialog, dialogError } from '../structure/StructureDialogs';
 import DraftPreviewDialog from './DraftPreviewDialog';
 import ChapterPreviewDialog from './ChapterPreviewDialog';
-import ScenePreviewDialog from './ScenePreviewDialog';
 
-// Вкладка «Импорт» (WP11, ТЗ 5.2/7.3): мастер импорта книги из четырёх
-// последовательных шагов — текст → ИИ-анализ → главы → сцены. Каждый шаг
+// Вкладка «Импорт» (WP11, ТЗ 5.2/7.3): мастер импорта книги из трёх
+// последовательных шагов — текст → ИИ-анализ → главы и сцены. Каждый шаг
 // имеет статус и может быть повторён; запись в базу знаний книги происходит
 // только после подтверждения автора (черновики, предпросмотр, чекбоксы).
+// Решение 27.12.2026: этап «Разбиение на главы» удалён как дублирующий
+// (разбиение на главы уже происходит в начале анализа), а ИИ-разбивка на
+// сцены заменена простым разбиением по строкам-разделителям «***» — главы
+// и сцены создаются одним объединённым шагом.
 
 interface ImportTabProps {
   book: BookView;
 }
 
-type StepId = 1 | 2 | 3 | 4;
+type StepId = 1 | 2 | 3;
 
 interface ProgressInfo {
   step: number;
-  phase: 'chunk' | 'reduce' | 'check' | 'chapter';
+  phase: 'chunk' | 'reduce' | 'check';
   current: number;
   total: number;
   /** WP-B: заголовок единицы анализа (глава) — для человекочитаемого прогресса. */
@@ -37,8 +39,7 @@ interface ProgressInfo {
 const STEP_LABELS: Record<StepId, string> = {
   1: 'Импорт текста',
   2: 'Анализ книги',
-  3: 'Разбиение на главы',
-  4: 'Разбивка на сцены'
+  3: 'Разбиение на главы и сцены'
 };
 
 function formatNum(n: number): string {
@@ -75,19 +76,10 @@ export default function ImportTab({ book }: ImportTabProps) {
   const [completenessOverride, setCompletenessOverride] = useState<boolean | null>(null);
   const [completenessReport, setCompletenessReport] = useState<api.ImportCompletenessReport | null>(null);
 
-  // Шаг 3: предпросмотр глав и подтверждение замены.
+  // Шаг 3: предпросмотр глав и сцен и подтверждение замены.
   const [chaptersOpen, setChaptersOpen] = useState(false);
   const [chapters, setChapters] = useState<ImportChapterPreview[] | null>(null);
   const [replaceAsk, setReplaceAsk] = useState(false);
-
-  // Шаг 4: мультивыбор глав и предложения сцен.
-  const [tree, setTree] = useState<api.StructureTree | null>(null);
-  const [selectedChapters, setSelectedChapters] = useState<number[]>([]);
-  const [sceneBusy, setSceneBusy] = useState(false);
-  const [sceneOpen, setSceneOpen] = useState(false);
-  const [sceneProposals, setSceneProposals] = useState<ImportChapterProposal[] | null>(null);
-  const [sceneWarnings, setSceneWarnings] = useState<string[]>([]);
-  const [applyingScenes, setApplyingScenes] = useState(false);
 
   const mounted = useRef(true);
   useEffect(() => {
@@ -108,19 +100,9 @@ export default function ImportTab({ book }: ImportTabProps) {
     }
   }, [book.id]);
 
-  const reloadTree = useCallback(async () => {
-    try {
-      const t = await api.getTree(book.id);
-      if (mounted.current) setTree(t);
-    } catch {
-      /* структура может быть пуста */
-    }
-  }, [book.id]);
-
   useEffect(() => {
     void reload();
-    void reloadTree();
-  }, [reload, reloadTree]);
+  }, [reload]);
 
   // WP-A: Какой провайдер выполнит задачи анализа (видно до запуска).
   useEffect(() => {
@@ -138,12 +120,11 @@ export default function ImportTab({ book }: ImportTabProps) {
     };
   }, [book.id]);
 
-  // События импорта (шаг 2 шлёт прогресс и завершение; шаг 4 — только прогресс).
+  // События импорта (шаг 2 шлёт прогресс и завершение).
   useEffect(() => {
     const offProgress = api.onImportProgress((p) => {
       if (p.bookId !== book.id || !mounted.current) return;
       setProgress({ step: p.step, phase: p.phase, current: p.current, total: p.total, unit: p.unit });
-      if (p.step === 4) setSceneBusy(true);
     });
     const offDone = api.onImportDone((p) => {
       if (p.bookId !== book.id || !mounted.current) return;
@@ -311,7 +292,7 @@ export default function ImportTab({ book }: ImportTabProps) {
     }
   };
 
-  // --- Шаг 3: главы ------------------------------------------------------------------------
+  // --- Шаг 3: главы и сцены ------------------------------------------------------------------
 
   const doSplitChapters = async () => {
     setError(null);
@@ -320,7 +301,7 @@ export default function ImportTab({ book }: ImportTabProps) {
       const list = await api.splitImportChapters(book.id);
       if (!list.length) {
         setError(
-          'В тексте не найдено заголовков глав. Можно добавить главы вручную в предпросмотре — откройте его кнопкой «Разбить на главы».'
+          'В тексте не найдено заголовков глав. Можно добавить главы вручную в предпросмотре — откройте его кнопкой «Разбить на главы и сцены».'
         );
       }
       setChapters(list);
@@ -351,7 +332,6 @@ export default function ImportTab({ book }: ImportTabProps) {
       );
       setChaptersOpen(false);
       await reload();
-      await reloadTree();
     } catch (e) {
       setError(dialogError(e));
     } finally {
@@ -362,72 +342,6 @@ export default function ImportTab({ book }: ImportTabProps) {
   const onApplyChapters = () => {
     if (hasStructure) setReplaceAsk(true);
     else void applyChaptersNow(false);
-  };
-
-  // --- Шаг 4: сцены -------------------------------------------------------------------------
-
-  const chapterOptions = useMemo(() => {
-    const out: { id: number; title: string; sceneCount: number }[] = [];
-    for (const pl of tree?.plotlines ?? []) {
-      for (const act of pl.acts) {
-        for (const ch of act.chapters) {
-          out.push({ id: ch.id, title: ch.title, sceneCount: ch.scene_count });
-        }
-      }
-    }
-    return out;
-  }, [tree]);
-
-  const toggleChapter = (id: number) => {
-    setSelectedChapters((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
-  };
-
-  const doProposeScenes = async () => {
-    if (!selectedChapters.length) {
-      setError('Выберите хотя бы одну главу для разбивки на сцены.');
-      return;
-    }
-    setError(null);
-    setNotice(null);
-    setSceneBusy(true);
-    setProgress(null);
-    try {
-      const res = await api.proposeImportScenes(book.id, selectedChapters);
-      setSceneProposals(res.proposals);
-      setSceneWarnings(res.warnings);
-      setSceneOpen(true);
-    } catch (e) {
-      const msg = dialogError(e);
-      if (/остановлен/i.test(msg)) setNotice('Разбивка на сцены остановлена.');
-      else setError(msg);
-    } finally {
-      setSceneBusy(false);
-      setProgress(null);
-    }
-  };
-
-  const stopScenes = async () => {
-    try {
-      await api.cancelImportRun(book.id);
-    } catch (e) {
-      setError(dialogError(e));
-    }
-  };
-
-  const applyScenesNow = async (proposals: ImportChapterProposal[]) => {
-    setApplyingScenes(true);
-    setError(null);
-    try {
-      const res = await api.applyImportScenes(book.id, proposals);
-      setNotice(`Создано сцен: ${res.scenes} в главах: ${res.chapters}.`);
-      setSceneOpen(false);
-      await reload();
-      await reloadTree();
-    } catch (e) {
-      setError(dialogError(e));
-    } finally {
-      setApplyingScenes(false);
-    }
   };
 
   // --- Индикатор готовности шагов ------------------------------------------------------------
@@ -441,8 +355,6 @@ export default function ImportTab({ book }: ImportTabProps) {
         return state.hasDraft ? 'done' : 'todo';
       case 3:
         return state.counts.chapters > 0 ? 'done' : 'todo';
-      case 4:
-        return state.scenesAppliedAt ? 'done' : 'todo';
       default:
         return 'todo';
     }
@@ -466,12 +378,7 @@ export default function ImportTab({ book }: ImportTabProps) {
         if (!state.hasText) return 'Сначала импортируйте текст';
         return state.counts.chapters > 0
           ? `Глав в книге: ${state.counts.chapters} · сцен: ${state.counts.scenes}`
-          : 'Главы ещё не созданы';
-      case 4:
-        if (state.counts.chapters === 0) return 'Сначала выполните шаг 3';
-        return state.scenesAppliedAt
-          ? `Сцены созданы (${new Date(state.scenesAppliedAt).toLocaleDateString('ru-RU')})`
-          : 'Выберите главы и запустите разбивку';
+          : 'Главы и сцены ещё не созданы';
       default:
         return '';
     }
@@ -483,14 +390,13 @@ export default function ImportTab({ book }: ImportTabProps) {
       return p.unit ? `${p.unit} (${p.current}/${p.total})` : `Часть ${p.current}/${p.total}`;
     }
     if (p.phase === 'reduce') return 'Сводка результатов анализа…';
-    if (p.phase === 'check') return `Проверка полноты (${p.current}/${p.total})…`;
-    return `Глава ${p.current}/${p.total}`;
+    return `Проверка полноты (${p.current}/${p.total})…`;
   };
 
   return (
     <div className="import-tab">
       <p className="panel-hint">
-        Мастер импорта готовой книги: текст → анализ базы знаний → главы → сцены. Каждый шаг можно
+        Мастер импорта готовой книги: текст → анализ базы знаний → главы и сцены. Каждый шаг можно
         повторить; в книгу записывается только то, что вы подтвердите.
       </p>
 
@@ -503,7 +409,7 @@ export default function ImportTab({ book }: ImportTabProps) {
 
       {/* Индикатор готовности шагов */}
       <div className="import__steps" role="list" aria-label="Шаги импорта">
-        {([1, 2, 3, 4] as StepId[]).map((s) => {
+        {([1, 2, 3] as StepId[]).map((s) => {
           const st = stepStatus(s);
           return (
             <div
@@ -530,7 +436,8 @@ export default function ImportTab({ book }: ImportTabProps) {
           Поддерживаются TXT, MD и DOCX. Кодировка определяется автоматически (UTF-8 или
           Windows-1251). Повторный импорт заменяет ранее импортированный текст. Если книга
           пуста, она заполняется сразу: текст разбивается на главы по разметке файла
-          («Глава 1», «Глава 01», «Пролог/Эпилог», заголовки Markdown и т.д.).
+          («Глава 1», «Глава 01», «Пролог/Эпилог», заголовки Markdown и т.д.), а главы — на
+          сцены по строкам-разделителям «***».
         </p>
         <div className="row">
           <button
@@ -617,10 +524,12 @@ export default function ImportTab({ book }: ImportTabProps) {
 
       {/* Шаг 3 */}
       <section className="card import__card">
-        <h3 className="import__card-title">Шаг 3. Разбейте текст на главы</h3>
+        <h3 className="import__card-title">Шаг 3. Разбейте текст на главы и сцены</h3>
         <p className="panel-hint">
           Заголовки глав ищутся автоматически («Глава N», «Chapter N», «Пролог/Эпилог», заголовки
-          Markdown, строки ЗАГЛАВНЫМИ, нумерованные заголовки). Перед записью откроется
+          Markdown, строки ЗАГЛАВНЫМИ, нумерованные заголовки) — та же разметка, что и при анализе
+          книги. Сцены разбиваются просто: новая сцена начинается со строки-разделителя «***»;
+          в главе без разделителей — одна сцена на всю главу. Перед записью откроется
           предпросмотр с возможностью переименовать, объединить, разбить или добавить главы вручную.
         </p>
         <div className="row">
@@ -630,60 +539,10 @@ export default function ImportTab({ book }: ImportTabProps) {
             onClick={() => void doSplitChapters()}
             disabled={!state?.hasText || busy || analyzing}
           >
-            Разбить на главы…
+            Разбить на главы и сцены…
           </button>
         </div>
         {!state?.hasText && <p className="panel-hint">Сначала выполните шаг 1.</p>}
-      </section>
-
-      {/* Шаг 4 */}
-      <section className="card import__card">
-        <h3 className="import__card-title">Шаг 4. Разбейте главы на сцены</h3>
-        <p className="panel-hint">
-          Выберите главы — ИИ разобьёт их текст на сцены с названиями, синопсисами и назначением
-          события. После предпросмотра сцены заменяют текущее содержимое глав (бэкап
-          сохраняется).
-        </p>
-        {chapterOptions.length === 0 ? (
-          <p className="panel-hint">В книге нет глав — сначала выполните шаг 3.</p>
-        ) : (
-          <>
-            <div className="import__chapter-picker" role="group" aria-label="Выбор глав для разбивки">
-              {chapterOptions.map((ch) => (
-                <label key={ch.id} className="sync__item">
-                  <input
-                    type="checkbox"
-                    checked={selectedChapters.includes(ch.id)}
-                    onChange={() => toggleChapter(ch.id)}
-                    disabled={sceneBusy}
-                  />
-                  <span className="sync__item-text">
-                    {ch.title} <span className="badge badge--small">сцен: {ch.sceneCount}</span>
-                  </span>
-                </label>
-              ))}
-            </div>
-            <div className="row row--between">
-              <button
-                type="button"
-                className="btn"
-                onClick={() => void doProposeScenes()}
-                disabled={sceneBusy || !selectedChapters.length}
-              >
-                {sceneBusy
-                  ? progress
-                    ? `${progressText(progress)}…`
-                    : 'Готовлю разбивку…'
-                  : `Разбить на сцены (${selectedChapters.length})`}
-              </button>
-              {sceneBusy && (
-                <button type="button" className="btn btn--ghost" onClick={() => void stopScenes()}>
-                  Остановить
-                </button>
-              )}
-            </div>
-          </>
-        )}
       </section>
 
       {/* Журнал шагов */}
@@ -808,9 +667,9 @@ export default function ImportTab({ book }: ImportTabProps) {
           message={
             <>
               В книге уже есть структура ({state?.counts.chapters ?? 0} глав, {state?.counts.scenes ?? 0}{' '}
-              сцен). Текущие сцены будут удалены и заменены сценами из импортированного текста.
-              Перед удалением бэкап сохраняется в служебной памяти книги. События сохраняются.
-              Продолжить?
+              сцен). Текущие сцены будут удалены и заменены сценами из импортированного текста
+              (главы — по заголовкам, сцены — по разделителям «***»). Перед удалением бэкап
+              сохраняется в служебной памяти книги. События сохраняются. Продолжить?
             </>
           }
           confirmLabel="Заменить структуру"
@@ -819,16 +678,6 @@ export default function ImportTab({ book }: ImportTabProps) {
             await applyChaptersNow(true);
           }}
           onClose={() => setReplaceAsk(false)}
-        />
-      )}
-
-      {sceneOpen && sceneProposals && (
-        <ScenePreviewDialog
-          proposals={sceneProposals}
-          warnings={sceneWarnings}
-          applying={applyingScenes}
-          onApply={(p) => void applyScenesNow(p)}
-          onClose={() => setSceneOpen(false)}
         />
       )}
     </div>

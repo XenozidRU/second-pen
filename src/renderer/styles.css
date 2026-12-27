@@ -4015,16 +4015,6 @@ code {
   background: color-mix(in srgb, var(--border) 25%, transparent);
 }
 
-.import__chapter-picker {
-  display: flex;
-  flex-direction: column;
-  max-height: 260px;
-  overflow-y: auto;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 4px;
-}
-
 .import__chapter-list {
   display: flex;
   flex-direction: column;
@@ -4055,31 +4045,36 @@ code {
   overflow-wrap: anywhere;
 }
 
-.import__scene-row {
+/* Шаг 3 импорта (главы и сцены): раскрывающийся список сцен главы
+   (разбиение по разделителям «***») в предпросмотре разбиения. */
+.import__scene-list {
   border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 10px;
-  margin-bottom: 8px;
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+
+.import__scene-list > summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.import__scene-items {
+  margin: 6px 0 2px;
+  padding-left: 20px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
-.import__scene-title {
-  flex: 2;
-  min-width: 0;
+.import__scene-item {
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
-.import__scene-plotline {
-  flex: 1;
-  min-width: 0;
-}
-
-.import__scene-synopsis,
-.import__scene-start {
-  width: 100%;
-  resize: vertical;
-  font-family: var(--font-editor);
+.import__scene-item-title {
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 /* WP12: список image-моделей в секции «Модель изображений» (экран «Модели»). */
