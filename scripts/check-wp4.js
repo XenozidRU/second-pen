@@ -107,24 +107,48 @@ async function main() {
   check('книга открывается из библиотеки (клик по карточке)', opened);
   await sleep(400);
 
-  // 5. Полоса вкладок со всеми разделами.
-  const tabs = await evalIn(`[...document.querySelectorAll('.project-tabs__tab')].map((b) => b.textContent.trim())`);
+  // 5. Навигация «Проекта» (адаптация Фазы 2, 28.12.2026): степпер из 4
+  // этапов; вкладки живут внутри этапов. Дефолтный этап — «Замысел»
+  // (вкладка «Концепция»).
+  const stages = await evalIn(`[...document.querySelectorAll('.project-stage')].map((b) => b.textContent.trim())`);
   check(
-    'полоса вкладок: все шесть разделов',
-    ['Структура', 'Концепция', 'Основы мира', 'Персонажи и связи', 'Текст', 'Стили'].every((t) => tabs.includes(t)),
-    tabs.join(' · ')
+    'степпер этапов: 4 этапа в порядке потока',
+    stages.length === 4 &&
+      stages[0].includes('Замысел') && stages[1].includes('Планирование') &&
+      stages[2].includes('Написание') && stages[3].includes('Сборка'),
+    stages.join(' · ')
+  );
+  const defaultTabs = await evalIn(`[...document.querySelectorAll('.project-tabs__tab')].map((b) => b.textContent.trim())`);
+  check(
+    'дефолтный этап «Замысел»: вкладка «Концепция»',
+    defaultTabs.length === 1 && defaultTabs[0] === 'Концепция',
+    defaultTabs.join(' · ')
   );
 
-  const clickTab = (label) =>
+  // Клик по этапу степпера.
+  const clickStage = (label) =>
     evalIn(`(() => {
-      const b = [...document.querySelectorAll('.project-tabs__tab')].find((x) => x.textContent.trim() === ${JSON.stringify(label)});
+      const b = [...document.querySelectorAll('.project-stage')].find((x) => x.textContent.trim().includes(${JSON.stringify(label)}));
       if (!b) return false;
       b.click();
       return true;
     })()`);
 
-  // 6. Вкладка «Концепция».
-  await clickTab('Концепция');
+  // Переход в этап + клик по его вкладке.
+  const clickTab = async (stageLabel, tabLabel) => {
+    const stageOk = await clickStage(stageLabel);
+    if (!stageOk) return false;
+    await sleep(250);
+    return evalIn(`(() => {
+      const b = [...document.querySelectorAll('.project-tabs__tab')].find((x) => x.textContent.trim() === ${JSON.stringify(tabLabel)});
+      if (!b) return false;
+      b.click();
+      return true;
+    })()`);
+  };
+
+  // 6. Вкладка «Концепция» (этап «Замысел» — дефолтный).
+  await clickTab('Замысел', 'Концепция');
   await sleep(300);
   check(
     'вкладка «Концепция»: 8 полей и индикатор «Заполнено»',
@@ -133,8 +157,8 @@ async function main() {
     )
   );
 
-  // 7. Вкладка «Основы мира».
-  await clickTab('Основы мира');
+  // 7. Вкладка «Основы мира» (этап «Планирование»).
+  await clickTab('Планирование', 'Основы мира');
   await sleep(300);
   check(
     'вкладка «Основы мира»: панель, чип «Все», категория и элемент',
@@ -146,8 +170,8 @@ async function main() {
     })()`)
   );
 
-  // 8. Вкладка «Персонажи и связи».
-  await clickTab('Персонажи и связи');
+  // 8. Вкладка «Персонажи и связи» (этап «Планирование»).
+  await clickTab('Планирование', 'Персонажи и связи');
   await sleep(300);
   check(
     'вкладка «Персонажи и связи»: заголовок, кнопка, два персонажа',

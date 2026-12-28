@@ -157,8 +157,12 @@ async function main() {
   })()`);
 
   check('IPC: настройки приложения по умолчанию (тема system)', flow.defTheme === 'system', `theme=${flow.defTheme}`);
-  check('IPC: сохранение/чтение настроек (dark, list, 25)',
-    flow.savedTheme === 'dark' && flow.savedMapView === 'list' && flow.savedPerPage === 25,
+  // Исправление долга (28.12.2026, Фаза 2 «ядро в поток»): ожидание 25 — из
+  // старого диапазона «линий на стр.» 1–100; отладка №3 (16.12.2026) сузила
+  // диапазон до 2–5 (appsettings.js), скрипт сохраняет 4 — ожидание выровнено
+  // с кодом (по образцу Фазы 1: устаревшее ожидание 4 шагов импорта → 3).
+  check('IPC: сохранение/чтение настроек (dark, list, 4)',
+    flow.savedTheme === 'dark' && flow.savedMapView === 'list' && flow.savedPerPage === 4,
     `theme=${flow.savedTheme} map=${flow.savedMapView} per=${flow.savedPerPage}`);
   check('IPC: бэкап создан (есть id)', !!flow.backupId);
   check('IPC: бэкап в списке, файл на месте', flow.backupInList);

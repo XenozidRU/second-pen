@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import * as api from '../api';
 import type { BookView } from '../api';
 import StructureTab from '../components/structure/StructureTab';
@@ -26,6 +26,15 @@ import { ConfirmDialog, dialogError } from '../components/structure/StructureDia
 // убрана — работа с озвучкой только на экране «Аудио» (мастер подготовки
 // переехал туда, вкладка «Подготовка»); кнопка «Импорт» в топбаре убрана как
 // дубль вкладки «Импорт» (канонический вход — меню книги в «Библиотеке»).
+// Фаза 2 «ядро в поток» (решение №35, Вариант B — степпер этапов): «Проект»
+// перестроен из плоского ряда вкладок в 4 этапа авторского пути
+// (Замысел → Планирование → Написание → Сборка). Вкладки разложены по этапам:
+// Замысел=Концепция; Планирование=Структура+Основы мира+Персонажи и связи;
+// Написание=Текст+Стили; Сборка=«Сборка книги» (заглушка, заполняется в
+// Фазе 5) + Импорт (решение разработчика для Фазы 2: мастер импорта остаётся
+// вкладкой этапа «Сборка» — операция жизненного цикла книги, а не творческого
+// потока; канонический вход из «Библиотеки» (меню «Импорт…» пустой книги)
+// открывает проект сразу на этом этапе/вкладке — ТЗ план §3.2).
 
 type ProjectTab =
   | 'structure'
@@ -34,17 +43,59 @@ type ProjectTab =
   | 'characters'
   | 'text'
   | 'styles'
-  | 'import';
+  | 'import'
+  | 'assembly';
 
-const TABS: { id: ProjectTab; label: string }[] = [
-  { id: 'structure', label: 'Структура' },
-  { id: 'concept', label: 'Концепция' },
-  { id: 'world', label: 'Основы мира' },
-  { id: 'characters', label: 'Персонажи и связи' },
-  { id: 'text', label: 'Текст' },
-  { id: 'styles', label: 'Стили' },
-  { id: 'import', label: 'Импорт' }
+type ProjectStage = 'idea' | 'planning' | 'writing' | 'assembly';
+
+interface StageDef {
+  id: ProjectStage;
+  label: string;
+  /** Пояснение этапа (всплывающая подсказка степпера). */
+  hint: string;
+  tabs: { id: ProjectTab; label: string }[];
+}
+
+// Этапы авторского пути (ТЗ план §3.1, Вариант B). Порядок = поток.
+const STAGES: StageDef[] = [
+  {
+    id: 'idea',
+    label: 'Замысел',
+    hint: 'Концепция книги — 8 полей',
+    tabs: [{ id: 'concept', label: 'Концепция' }]
+  },
+  {
+    id: 'planning',
+    label: 'Планирование',
+    hint: 'Структура, основы мира, персонажи и связи',
+    tabs: [
+      { id: 'structure', label: 'Структура' },
+      { id: 'world', label: 'Основы мира' },
+      { id: 'characters', label: 'Персонажи и связи' }
+    ]
+  },
+  {
+    id: 'writing',
+    label: 'Написание',
+    hint: 'Генерация текста сцен и библиотека стилей',
+    tabs: [
+      { id: 'text', label: 'Текст' },
+      { id: 'styles', label: 'Стили' }
+    ]
+  },
+  {
+    id: 'assembly',
+    label: 'Сборка',
+    hint: 'Сборка книги и импорт готовой книги',
+    tabs: [
+      { id: 'assembly', label: 'Сборка' },
+      { id: 'import', label: 'Импорт' }
+    ]
+  }
 ];
+
+const stageOfTab = (tab: ProjectTab): ProjectStage =>
+  STAGES.find((s) => s.tabs.some((t) => t.id === tab))?.id ?? 'idea';
 
 interface ProjectScreenProps {
   book: BookView | null;
@@ -58,7 +109,11 @@ interface ProjectScreenProps {
 }
 
 export default function ProjectScreen({ book, onBack, onOpenScene, initialTab, onOpenAudio }: ProjectScreenProps) {
-  const [tab, setTab] = useState<ProjectTab>(initialTab ?? 'structure');
+  // Фаза 2: состояние = этап + вкладка внутри этапа. Дефолт — начало авторского
+  // пути («Замысел»); вход из меню «Импорт…» в библиотеке открывает этап
+  // «Сборка» с вкладкой «Импорт».
+  const [stage, setStage] = useState<ProjectStage>(initialTab ? stageOfTab(initialTab) : 'idea');
+  const [tab, setTab] = useState<ProjectTab>(initialTab ?? 'concept');
   const [chatOpen, setChatOpen] = useState(true);
   // WP8 (ТЗ 5.1.12): экспорт книги и создание копии.
   const [exportOpen, setExportOpen] = useState(false);
@@ -106,6 +161,15 @@ export default function ProjectScreen({ book, onBack, onOpenScene, initialTab, o
     }
   };
 
+  const activeStage = STAGES.find((s) => s.id === stage) ?? STAGES[0];
+
+  const switchStage = (next: ProjectStage) => {
+    const def = STAGES.find((s) => s.id === next);
+    if (!def) return;
+    setStage(next);
+    setTab(def.tabs[0].id);
+  };
+
   return (
     <section className="screen screen--project">
       <div className="project-topbar">
@@ -117,7 +181,7 @@ export default function ProjectScreen({ book, onBack, onOpenScene, initialTab, o
         </h1>
         {book.series_name && <span className="badge">Серия: {book.series_name}</span>}
         {/* Фаза 1: кнопка «Импорт» убрана как дубль вкладки «Импорт» (канонический
-            вход — меню книги в «Библиотеке» + вкладка «Импорт» здесь). */}
+            вход — меню книги в «Библиотеке» + вкладка «Импорт» этапа «Сборка»). */}
         <button
           type="button"
           className="btn btn--small btn--ghost"
@@ -162,8 +226,32 @@ export default function ProjectScreen({ book, onBack, onOpenScene, initialTab, o
 
       <div className="project-body">
         <div className="project-main">
-          <nav className="project-tabs" aria-label="Разделы книги">
-            {TABS.map((t) => (
+          {/* Фаза 2 (решение №35, Вариант B): степпер этапов авторского пути.
+              Цель — читаемый «поток», а не плоский ряд вкладок. */}
+          <nav className="project-stages" aria-label="Этапы авторского пути">
+            {STAGES.map((s, i) => (
+              <Fragment key={s.id}>
+                {i > 0 && (
+                  <span className="project-stages__arrow" aria-hidden="true">
+                    →
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className={`project-stage${stage === s.id ? ' project-stage--active' : ''}`}
+                  aria-current={stage === s.id ? 'step' : undefined}
+                  title={s.hint}
+                  onClick={() => switchStage(s.id)}
+                >
+                  <span className="project-stage__num">{i + 1}</span>
+                  <span className="project-stage__label">{s.label}</span>
+                </button>
+              </Fragment>
+            ))}
+          </nav>
+
+          <nav className="project-tabs" aria-label={`Разделы этапа «${activeStage.label}»`}>
+            {activeStage.tabs.map((t) => (
               <button
                 key={t.id}
                 type="button"
@@ -183,6 +271,17 @@ export default function ProjectScreen({ book, onBack, onOpenScene, initialTab, o
           {tab === 'text' && <TextTab book={book} onOpenScene={onOpenScene} />}
           {tab === 'styles' && <StylesTab book={book} />}
           {tab === 'import' && <ImportTab book={book} />}
+          {tab === 'assembly' && (
+            <div className="card">
+              <h2>Сборка книги</h2>
+              <p className="placeholder-note">
+                Здесь появится представление «Сборка»: главы, собранные из сцен, индикатор
+                готовности (черновик/готово) и понятный путь к экспорту — Фаза 5 плана
+                «ядро в поток». Экспорт книги уже доступен кнопкой «Экспорт» на верхней
+                панели. Импорт готовой книги — на вкладке «Импорт» этого же этапа.
+              </p>
+            </div>
+          )}
         </div>
 
         {chatOpen && <ChatPanel book={book} onOpenScene={onOpenScene} />}

@@ -24,7 +24,10 @@
   --surface: #ffffff;
   --surface-2: #fafafc;
   --text: #1f2023;
-  --muted: #6b7280;
+  /* Отладка контраста (28.12.2026, Фаза 2 «ядро в поток»): прежний #6b7280 давал
+     4.33:1 на --bg/--surface — ниже WCAG AA 4.5:1 (ТЗ 7.1). #666d7a даёт 4.68:1
+     на --bg и 5.2:1 на --surface. Тёмная тема не менялась (проходит AA). */
+  --muted: #666d7a;
   --border: #e5e7eb;
   --accent-soft: #ede9fe; /* violet-100 */
 }
@@ -927,9 +930,71 @@ code {
 }
 
 .project-tabs__tab--active {
-  color: var(--accent);
+  /* Отладка контраста (28.12.2026, Фаза 2): --accent-text вместо --accent —
+     в тёмной теме #7c3aed на #141316 давал 3.25:1 (< WCAG AA 4.5:1, ТЗ 7.1);
+     --accent-text в тёмной теме светлее (>= 4.5:1), в светлой — тот же акцент. */
+  color: var(--accent-text);
   border-bottom-color: var(--accent);
   font-weight: 600;
+}
+
+/* --- Фаза 2 «ядро в поток» (решение №35, Вариант B): степпер этапов
+       «Проекта» — Замысел → Планирование → Написание → Сборка.
+       Над вкладками: подаёт авторский путь как поток, а не плоский ряд. --- */
+
+.project-stages {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.project-stage {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.project-stage:hover {
+  color: var(--text);
+  border-color: var(--muted);
+}
+
+.project-stage--active {
+  color: var(--accent-text);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+
+.project-stage__num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.project-stages__arrow {
+  color: var(--muted);
+  font-size: 13px;
+  user-select: none;
 }
 
 /* --- Панель инструментов структуры --- */

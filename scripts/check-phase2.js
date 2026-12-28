@@ -405,6 +405,9 @@ async function main() {
   await sleep(900);
 
   // 6. WP11: вкладка «Импорт» и шаги 1/3 (без ИИ).
+  // Адаптация Фазы 2 «ядро в поток» (28.12.2026, решение №35): «Проект» —
+  // степпер из 4 этапов (Замысел → Планирование → Написание → Сборка);
+  // вкладки живут внутри этапов, «Импорт» — вкладка этапа «Сборка».
   const opened = await evalIn(`(() => {
     const title = [...document.querySelectorAll('.book-card__title')]
       .find((b) => b.textContent.includes('E2E-книга M2'));
@@ -413,15 +416,35 @@ async function main() {
   })()`);
   check('книга открывается из библиотеки (клик по карточке)', opened === true);
   await sleep(700);
-  const tabs = await evalIn(`[...document.querySelectorAll('.project-tabs button')].map((b) => b.textContent.trim())`);
-  const expectedTabs = ['Структура', 'Концепция', 'Основы мира', 'Персонажи и связи', 'Текст', 'Стили', 'Импорт'];
-  check('вкладки книги: все 7 на месте (включая «Импорт»)',
-    expectedTabs.every((t) => tabs.includes(t)), JSON.stringify(tabs));
-
-  await evalIn(`(() => {
-    const b = [...document.querySelectorAll('.project-tabs button')].find((x) => x.textContent.trim() === 'Импорт');
-    if (b) b.click();
+  const clickStage = (label) => evalIn(`(() => {
+    const b = [...document.querySelectorAll('.project-stage')].find((x) => x.textContent.trim().includes(${JSON.stringify(label)}));
+    if (!b) return false;
+    b.click();
+    return true;
   })()`);
+  const clickProjectTab = (label) => evalIn(`(() => {
+    const b = [...document.querySelectorAll('.project-tabs button')].find((x) => x.textContent.trim() === ${JSON.stringify(label)});
+    if (b) { b.click(); return true; }
+    return false;
+  })()`);
+  const stageTabs = {};
+  for (const stage of ['Замысел', 'Планирование', 'Написание', 'Сборка']) {
+    if (await clickStage(stage)) {
+      await sleep(250);
+      stageTabs[stage] = await evalIn(`[...document.querySelectorAll('.project-tabs button')].map((b) => b.textContent.trim())`);
+    } else {
+      stageTabs[stage] = null;
+    }
+  }
+  const allTabs = Object.values(stageTabs).flat();
+  const expectedTabs = ['Структура', 'Концепция', 'Основы мира', 'Персонажи и связи', 'Текст', 'Стили', 'Импорт'];
+  check('вкладки книги: все 7 на месте по этапам (включая «Импорт» в этапе «Сборка»)',
+    Object.values(stageTabs).every((t) => Array.isArray(t)) && expectedTabs.every((t) => allTabs.includes(t)),
+    JSON.stringify(stageTabs));
+
+  await clickStage('Сборка');
+  await sleep(250);
+  await clickProjectTab('Импорт');
   await sleep(400);
   const importUi = await evalIn(`(() => {
     const t = document.body.innerText;
@@ -455,7 +478,7 @@ async function main() {
     importFlow.chapters[0].title.includes('Глава 1') && importFlow.chapters[1].title.includes('Глава 2'),
     JSON.stringify((importFlow.chapters || []).map((c) => c.title)));
 
-  // 7. WP10: кнопка синхронизации на вкладке «Текст».
+  // 7. WP10: кнопка синхронизации на вкладке «Текст» (этап «Написание»).
   await evalIn(`(async () => {
     const pl = await window.api.structure.createPlotline(${coverState.bookId}, 'Линия M2');
     const act = await window.api.structure.createAct(pl.id, 'Акт M2');
@@ -465,10 +488,9 @@ async function main() {
       'Герой встречается с другом после долгой дороги.');
     window.__m2ChapterId = ch.id;
   })()`);
-  await evalIn(`(() => {
-    const b = [...document.querySelectorAll('.project-tabs button')].find((x) => x.textContent.trim() === 'Текст');
-    if (b) b.click();
-  })()`);
+  await clickStage('Написание');
+  await sleep(250);
+  await clickProjectTab('Текст');
   await sleep(600);
   const syncBtn = await evalIn(`(() => {
     const sel = document.querySelector('.gen__picker select');

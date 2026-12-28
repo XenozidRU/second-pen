@@ -4,12 +4,17 @@
 // ПЛАН_разработки_UI_UX_поток_28.12.2026.md, решения №32–№35 от 28.12.2026).
 // Запускает приложение с ВРЕМЕННОЙ библиотекой (userData переопределён до
 // готовности приложения), проверяет критерии приёмки Фазы 1:
-//   1) «Проект»: ровно 7 вкладок (без «Озвучки»), в топбаре НЕТ кнопки
-//      «Импорт» (дубль вкладки убран; канонический вход — меню книги в
-//      «Библиотеке» + вкладка «Импорт»);
+//   1) «Проект»: в топбаре НЕТ кнопки «Импорт» (дубль вкладки убран;
+//      канонический вход — меню книги в «Библиотеке»); все 7 разделов книги
+//      достижимы, вкладки «Озвучка» нет нигде;
 //   2) вкладка «Персонажи и связи»: кнопка «Настроить голос → Аудио»
 //      (дедупликация голосов: панель VoicesPanel убрана, управление голосами
 //      только на экране «Аудио»), кнопка ведёт на экран «Аудио».
+// Адаптация Фазы 2 (28.12.2026): «Проект» перестроен в степпер из 4 этапов
+// (Замысел → Планирование → Написание → Сборка, решение №35, Вариант B);
+// вкладки живут внутри этапов, поэтому проверка «7 вкладок» заменена на
+// «4 этапа + все 7 разделов достижимы по этапам». Структура этапов
+// подробно проверяется в scripts/check-stages.js.
 // Навигация (пункты «Обложки»/«Аудио», отсутствие переключателя «Режим»)
 // проверяется в scripts/check-phase2.js; экран «Аудио» и вкладка «Подготовка»
 // — в scripts/check-audio.js.
@@ -64,27 +69,43 @@ async function main() {
   check('книга открывается из библиотеки', opened);
   await sleep(500);
 
-  // 1. Топбар «Проекта»: нет кнопки «Импорт»; вкладок ровно 7, «Озвучки» нет.
-  const topbar = await evalIn(`(() => {
-    // Кнопки топбара — вне .project-tabs (там кнопки вкладок).
-    const btns = [...document.querySelectorAll('.screen button')]
-      .filter((b) => !b.closest('.project-tabs'))
-      .map((b) => b.textContent.trim());
-    const tabs = [...document.querySelectorAll('.project-tabs__tab')].map((b) => b.textContent.trim());
-    return {
-      importBtn: btns.includes('Импорт'),
-      tabs,
-      tabCount: tabs.length,
-      narrationTab: tabs.includes('Озвучка')
-    };
+  // Клик по этапу степпера; возвращает список вкладок этапа.
+  const clickStage = (label) => evalIn(`(() => {
+    const b = [...document.querySelectorAll('.project-stage')].find((x) => x.textContent.trim().includes(${JSON.stringify(label)}));
+    if (!b) return null;
+    b.click();
+    return true;
   })()`);
-  check('Фаза 1: в топбаре «Проекта» нет кнопки «Импорт»', topbar.importBtn === false, JSON.stringify(topbar.tabs));
-  check('Фаза 1: вкладок ровно 7, «Озвучки» нет',
-    topbar.tabCount === 7 && !topbar.narrationTab &&
-    ['Структура', 'Концепция', 'Основы мира', 'Персонажи и связи', 'Текст', 'Стили', 'Импорт'].every((t) => topbar.tabs.includes(t)),
-    JSON.stringify(topbar.tabs));
+  const readTabs = () => evalIn(`[...document.querySelectorAll('.project-tabs__tab')].map((b) => b.textContent.trim())`);
 
-  // 2. Вкладка «Персонажи и связи»: ссылка «Настроить голос → Аудио».
+  // 1. Топбар «Проекта»: нет кнопки «Импорт» (кнопки степпера — не топбар).
+  const topbar = await evalIn(`(() => {
+    // Кнопки топбара — вне .project-tabs (вкладки) и вне .project-stages (степпер).
+    const btns = [...document.querySelectorAll('.screen button')]
+      .filter((b) => !b.closest('.project-tabs') && !b.closest('.project-stages'))
+      .map((b) => b.textContent.trim());
+    return { importBtn: btns.includes('Импорт') };
+  })()`);
+  check('Фаза 1: в топбаре «Проекта» нет кнопки «Импорт»', topbar.importBtn === false);
+
+  // 2. Все 7 разделов книги достижимы по этапам; «Озвучки» нет нигде.
+  const stageTabs = {};
+  for (const stage of ['Замысел', 'Планирование', 'Написание', 'Сборка']) {
+    const clicked = await clickStage(stage);
+    if (!clicked) { stageTabs[stage] = null; continue; }
+    await sleep(250);
+    stageTabs[stage] = await readTabs();
+  }
+  const allTabs = Object.values(stageTabs).flat();
+  const expected = ['Структура', 'Концепция', 'Основы мира', 'Персонажи и связи', 'Текст', 'Стили', 'Импорт'];
+  check('Фаза 1 (адаптация Фазы 2): все 7 разделов достижимы по этапам, «Озвучки» нет',
+    Object.values(stageTabs).every((t) => Array.isArray(t)) &&
+    expected.every((t) => allTabs.includes(t)) && !allTabs.includes('Озвучка'),
+    JSON.stringify(stageTabs));
+
+  // 3. Вкладка «Персонажи и связи» (этап «Планирование»): ссылка «Настроить голос → Аудио».
+  await clickStage('Планирование');
+  await sleep(250);
   await evalIn(`(() => {
     const b = [...document.querySelectorAll('.project-tabs__tab')].find((x) => x.textContent.trim() === 'Персонажи и связи');
     if (b) b.click();
