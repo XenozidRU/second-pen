@@ -58,6 +58,8 @@ contextBridge.exposeInMainWorld('api', {
     moveScene: (sceneId, chapterId) => ipcRenderer.invoke('scene:move', sceneId, chapterId),
     getScene: (id) => ipcRenderer.invoke('scene:get', id),
     saveScene: (id, contentJson, contentText) => ipcRenderer.invoke('scene:save', id, contentJson, contentText),
+    // '[v10]' Голос сцены (решение №33): стиль книги + авторская ремарка.
+    setSceneVoice: (id, styleId, authorNote) => ipcRenderer.invoke('scene:set-voice', id, styleId, authorNote),
     lastScene: (bookId) => ipcRenderer.invoke('scene:last', bookId),
     createKeyPoint: (chapterId, plotlineId, title, description) =>
       ipcRenderer.invoke('keypoint:create', chapterId, plotlineId, title, description),

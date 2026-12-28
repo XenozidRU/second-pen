@@ -1,8 +1,8 @@
 'use strict';
 // ============================================================================
 // Тест миграций схемы на копии боевой БД (вехи M2/M3, план фазы 2 §3, план
-// фазы 3 WP14, WP17 и WP19: «проверка на копии боевой БД — миграции
-// v1→v2→v3→v4→v5→v6→v7→v8 с автобэкапами»).
+// фазы 3 WP14, WP17 и WP19; Фаза 4 «ядро в поток» 28.12.2026: «проверка на
+// копии боевой БД — миграции v1→v2→v3→v4→v5→v6→v7→v8→v9→v10 с автобэкапами»).
 //
 // Что делает:
 //   1. Копирует боевую БД (каталог данных разрешается как в приложении:
@@ -14,21 +14,28 @@
 //      model_config (без колонки local_base_url,
 //      CHECK provider без 'openai') и ai_usage (CHECK provider без 'openai',
 //      CHECK subsystem без 'import'/'image_generation'/'tts') — точная
-//      инверсия миграций v1→v2/v3→v4/v5 из src/main/migrations.js;
+//      инверсия миграций v1→v2/v3→v4/v5 из src/main/migrations.js; '[v10]':
+//      инверсия v9→v10 — у scene сносятся колонки голоса style_id/author_note
+//      (DROP COLUMN; в реальной схеме на них нет индексов), чтобы цепочка
+//      миграций действительно проходила v9→v10;
 //      user_version=1, meta.schema_version='1'; добавляет две строки-маркера.
 //   3. Вызывает НАСТОЯЩИЙ db.init(userDataDir) — реальный код-путь запуска
-//      приложения: обнаружение user_version<9 → backups.createMigrationBackup
+//      приложения: обнаружение user_version<10 → backups.createMigrationBackup
 //      (VACUUM INTO + копия assets + запись в таблицу backup) → миграции
-//      v1→v2→v3→v4→v5→v6→v7→v8→v9 в одной транзакции каждая.
-//   4. Проверяет: user_version=9 и meta.schema_version='9'; PRAGMA
+//      v1→v2→v3→v4→v5→v6→v7→v8→v9→v10 в одной транзакции каждая.
+//   4. Проверяет: user_version=10 и meta.schema_version='10'; PRAGMA
 //      integrity_check; сохранность данных (счётчики строк до/после, строки-
 //      маркеры, модель-конфиг); новые CHECK'ы пропускают 'openai'/'import'/
 //      'image_generation'/'tts'/'narration'/'comfyui'; таблицы аудио и
 //      music_track созданы заново; character.
-//      voice_id, model_config.tts_model/tts_base_url на месте; бэкап создан
-//      (папка migration-1to2-*, library.db внутри — снимок v1, assets
-//      скопированы, запись в backup); повторный запуск (отдельный процесс)
-//      НЕ мигрирует и НЕ создаёт бэкап; runMigrations-guard идемпотентен.
+//      voice_id, model_config.tts_model/tts_base_url на месте; '[v10]': у
+//      scene есть style_id (FK → style, ON DELETE SET NULL) и author_note;
+//      бэкап создан (папка migration-1to2-*, library.db внутри — снимок v1,
+//      assets скопированы, запись в backup); ЯВНЫЙ прогон v9→v10 (копия
+//      откатывается к v9, runMigrations с бэкапом): папка migration-9to10-*,
+//      снимок v9, колонки голоса снова на месте; повторный запуск (отдельный
+//      процесс) НЕ мигрирует и НЕ создаёт бэкап; runMigrations-guard
+//      идемпотентен.
 //
 // Запуск: npm run smoke-migrations (требует наличия боевой БД).
 // ============================================================================
@@ -193,6 +200,15 @@ function main() {
       ALTER TABLE ai_usage_v1 RENAME TO ai_usage;
       CREATE INDEX ix_usage_book ON ai_usage(book_id, created_at);`);
 
+    // '[v10]' Инверсия миграции v9→v10: у scene сносятся колонки голоса
+    // (style_id, author_note), чтобы цепочка миграций действительно проходила
+    // v9→v10 и проверка «миграция добавила колонки» была детерминированной
+    // (боевая БД могла уже быть v10). DROP COLUMN допустим: в схеме нет
+    // индексов на этих колонках.
+    const sceneColsRollback = dbh.prepare('PRAGMA table_info(scene)').all().map((c) => c.name);
+    if (sceneColsRollback.includes('author_note')) dbh.exec('ALTER TABLE scene DROP COLUMN author_note');
+    if (sceneColsRollback.includes('style_id')) dbh.exec('ALTER TABLE scene DROP COLUMN style_id');
+
     dbh.exec("UPDATE meta SET value = '1' WHERE key = 'schema_version'");
     dbh.pragma('user_version = 1');
     // Строки-маркеры: доживут до v4 и подтвердят сохранность данных.
@@ -207,10 +223,11 @@ function main() {
     dbh.close();
     return;
   }
-  check('откат копии к схеме v1 (model_config/ai_usage пересобраны, аудио-таблицы снесены, маркеры добавлены)',
+  check('откат копии к схеме v1 (model_config/ai_usage пересобраны, аудио-таблицы снесены, v10: колонки голоса scene снесены, маркеры добавлены)',
     dbh.pragma('user_version', { simple: true }) === 1 &&
     !dbh.prepare("SELECT sql FROM sqlite_master WHERE name = 'model_config'").get().sql.includes('local_base_url') &&
-    !dbh.prepare("SELECT sql FROM sqlite_master WHERE name = 'audio_asset'").get(),
+    !dbh.prepare("SELECT sql FROM sqlite_master WHERE name = 'audio_asset'").get() &&
+    !dbh.prepare('PRAGMA table_info(scene)').all().some((c) => c.name === 'style_id'),
     `user_version=${dbh.pragma('user_version', { simple: true })}`);
 
   // Снимок данных ПОСЛЕ отката (состояние v1 вместе с маркерами) — с ним
@@ -230,7 +247,7 @@ function main() {
   } catch (e) {
     initError = e;
   }
-  check('db.init на копии v1: миграции v1→v8 прошли без ошибок', initError === null && status !== null,
+  check('db.init на копии v1: миграции v1→v10 прошли без ошибок', initError === null && status !== null,
     initError ? initError.message : `userVersion=${status && status.userVersion}, tables=${status && status.tables}`);
   if (initError || !status) {
     dbh2summary();
@@ -239,8 +256,8 @@ function main() {
   const dbh2 = db.handle();
 
   // 4. Проверки после миграции.
-  check('user_version=9 и meta.schema_version=9',
-    status.userVersion === 9 && status.schemaVersion === '9',
+  check('user_version=10 и meta.schema_version=10',
+    status.userVersion === 10 && status.schemaVersion === '10',
     `userVersion=${status.userVersion}, meta=${status.schemaVersion}`);
   check('PRAGMA integrity_check — ok', dbh2.pragma('integrity_check', { simple: true }) === 'ok');
 
@@ -265,6 +282,19 @@ function main() {
   check('схема v7: таблица music_track создана (WP19)',
     !!musicSql && /chapter_id/.test(musicSql) && /volume/.test(musicSql));
 
+  // '[v10]' Голос сцены (решение №33): миграция v9→v10 добавила колонки.
+  const sceneCols10 = dbh2.prepare('PRAGMA table_info(scene)').all().map((c) => c.name);
+  const sceneSql10 = dbh2.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='scene'").get()?.sql ?? '';
+  check('схема v10: у scene есть style_id и author_note',
+    sceneCols10.includes('style_id') && sceneCols10.includes('author_note'),
+    `колонки: ${sceneCols10.join(', ')}`);
+  check('схема v10: scene.style_id — FK на style с ON DELETE SET NULL',
+    /REFERENCES\s+"?style"?\s*\(\s*id\s*\)/i.test(sceneSql10) && /ON\s+DELETE\s+SET\s+NULL/i.test(sceneSql10));
+  const noteCol10 = dbh2.prepare('PRAGMA table_info(scene)').all().find((c) => c.name === 'author_note');
+  check('схема v10: scene.author_note — TEXT NOT NULL с пустым значением по умолчанию',
+    noteCol10 && noteCol10.type === 'TEXT' && noteCol10.notnull === 1 && noteCol10.dflt_value === "''",
+    noteCol10 ? `type=${noteCol10.type}, notnull=${noteCol10.notnull}, default=${noteCol10.dflt_value}` : 'колонки нет');
+
   const after = tableCounts(dbh2);
   const diff = [];
   for (const k of Object.keys(before)) {
@@ -286,7 +316,7 @@ function main() {
     diff.length === 0, diff.join('; ') || 'все таблицы совпали');
 
   const markers = dbh2.prepare('SELECT COUNT(*) AS c FROM ai_usage WHERE model IN (?, ?)').get(markerModelA, markerModelB);
-  check('строки-маркеры дожили до v8', markers.c === 2, `найдено ${markers.c} из 2`);
+  check('строки-маркеры дожили до v10', markers.c === 2, `найдено ${markers.c} из 2`);
   const cfgAfter = dbh2.prepare('SELECT * FROM model_config WHERE id = 1').get() || null;
   const cfgSame = cfgBefore && cfgAfter &&
     cfgAfter.text_model === cfgBefore.text_model &&
@@ -373,9 +403,60 @@ function main() {
 
   // Идемпотентность: runMigrations-guard в этом же процессе.
   const migrations = require('../src/main/migrations.js');
-  const guard = migrations.runMigrations(dbh2, { toVersion: 9 });
-  check('runMigrations-guard: повторный вызов на v9 ничего не мигрирует',
-    guard.migrated === false && guard.from === 9 && guard.to === 9, JSON.stringify(guard));
+  const guard = migrations.runMigrations(dbh2, { toVersion: 10 });
+  check('runMigrations-guard: повторный вызов на v10 ничего не мигрирует',
+    guard.migrated === false && guard.from === 10 && guard.to === 10, JSON.stringify(guard));
+
+  // '[v10]' Явный прогон v9→v10 с автобэкапом (план Фазы 4: «smoke-migrations
+  // (v9→v10 с автобэкапом)»). Копия откатывается к v9 (колонки голоса
+  // сносятся, версии сбрасываются), затем runMigrations с beforeMigration →
+  // backups.createMigrationBackup(9, 10): папка migration-9to10-*, снимок
+  // library.db — состояние v9, после миграции — v10 и колонки на месте.
+  dbh2.exec('BEGIN');
+  try {
+    dbh2.exec('ALTER TABLE scene DROP COLUMN author_note');
+    dbh2.exec('ALTER TABLE scene DROP COLUMN style_id');
+    dbh2.exec("UPDATE meta SET value = '9' WHERE key = 'schema_version'");
+    dbh2.pragma('user_version = 9');
+    dbh2.exec('COMMIT');
+  } catch (e) {
+    try { dbh2.exec('ROLLBACK'); } catch { /* уже откатилось */ }
+    check('подготовка v9→v10: копия откатана к v9', false, e.message);
+  }
+  const backups = require('../src/main/backups.js');
+  backups.configure({ db: dbh2, userDataDir });
+  let v9to10 = null;
+  let v9to10Err = null;
+  try {
+    v9to10 = migrations.runMigrations(dbh2, {
+      toVersion: 10,
+      beforeMigration: (from, to) => backups.createMigrationBackup(from, to)
+    });
+  } catch (e) {
+    v9to10Err = e;
+  }
+  check('v9→v10: runMigrations с автобэкапом прошла без ошибок',
+    v9to10Err === null && v9to10 !== null && v9to10.migrated === true && v9to10.from === 9 && v9to10.to === 10,
+    v9to10Err ? v9to10Err.message : JSON.stringify(v9to10));
+  const colsAfter910 = dbh2.prepare('PRAGMA table_info(scene)').all().map((c) => c.name);
+  check('v9→v10: колонки голоса снова на месте',
+    colsAfter910.includes('style_id') && colsAfter910.includes('author_note'));
+  const backup910Rows = dbh2.prepare("SELECT * FROM backup WHERE kind = 'auto' AND path LIKE '%migration-9to10-%'").all();
+  check('v9→v10: автобэкап создан (запись в таблице backup)', backup910Rows.length === 1,
+    `записей: ${backup910Rows.length}`);
+  if (backup910Rows.length === 1) {
+    const bdir910 = backup910Rows[0].path;
+    const bdb910 = path.join(bdir910, 'library.db');
+    check('v9→v10: папка migration-9to10-* с library.db существует', fs.existsSync(bdb910), bdir910);
+    let backup910Version = null;
+    try {
+      const b = new Database(bdb910, { readonly: true });
+      backup910Version = b.pragma('user_version', { simple: true });
+      b.close();
+    } catch { /* не открывается */ }
+    check('v9→v10: снимок бэкапа — состояние v9 (ДО миграции)', backup910Version === 9,
+      `user_version бэкапа: ${backup910Version}`);
+  }
 
   dbh2.close();
 
@@ -395,14 +476,15 @@ function main() {
   } catch (e) {
     second = { error: e.message };
   }
-  check('повторный запуск (отдельный процесс): БД уже v9, без миграций',
-    second && second.userVersion === 9 && second.schemaVersion === '9',
+  check('повторный запуск (отдельный процесс): БД уже v10, без миграций',
+    second && second.userVersion === 10 && second.schemaVersion === '10',
     second ? JSON.stringify(second) : 'не удалось запустить');
   const dbh3 = new Database(copyDb, { readonly: true });
-  const backupCountAfter = dbh3.prepare("SELECT COUNT(*) AS c FROM backup WHERE kind='auto' AND path LIKE '%migration-1to2-%'").get().c;
+  const backupCountAfter = dbh3.prepare("SELECT COUNT(*) AS c FROM backup WHERE kind='auto' AND path LIKE '%migration-%'").get().c;
   dbh3.close();
-  check('повторный запуск: новый бэкап не создан', backupCountAfter === 1,
-    `бэкапов migration-1to2: ${backupCountAfter}`);
+  check('повторный запуск: новые бэкапы не созданы (migration-1to2 + migration-9to10)',
+    backupCountAfter === 2,
+    `миграционных бэкапов: ${backupCountAfter}`);
 
   dbh2summary();
 }

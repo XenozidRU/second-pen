@@ -421,6 +421,12 @@ export interface SceneView {
   sort_order: number;
   created_at: string;
   updated_at: string;
+  /** '[v10]' Голос сцены (решение №33): стиль из библиотеки книги (null — не выбран). */
+  style_id: number | null;
+  /** '[v10]' Авторская ремарка сцены (постоянная инструкция голоса/POV). */
+  author_note: string;
+  /** '[v10]' Название стиля голоса (JOIN style; null — голос не выбран/стиль удалён). */
+  style_name?: string | null;
 }
 
 export interface SceneLeaf {
@@ -433,6 +439,9 @@ export interface SceneLeaf {
   updated_at: string;
   char_count: number;
   preview: string | null;
+  /** '[v10]' Голос сцены: style_id + название стиля (для индикатора в «Структуре»). */
+  style_id: number | null;
+  style_name: string | null;
 }
 
 export interface KeyPointView {
@@ -531,6 +540,8 @@ interface StructureApi {
   moveScene: (sceneId: number, chapterId: number) => Promise<SceneView>;
   getScene: (id: number) => Promise<SceneView>;
   saveScene: (id: number, contentJson: string, contentText: string) => Promise<SceneView>;
+  /** '[v10]' Голос сцены (решение №33): стиль книги (null — без стиля) + авторская ремарка. */
+  setSceneVoice: (id: number, styleId: number | null, authorNote: string) => Promise<SceneView>;
   lastScene: (bookId: number) => Promise<LastSceneView | null>;
   createKeyPoint: (chapterId: number, plotlineId: number, title: string, description: string) => Promise<KeyPointView>;
   updateKeyPoint: (id: number, title: string, description: string, plotlineId: number | null) => Promise<KeyPointView>;
@@ -620,6 +631,13 @@ export const getScene = (id: number): Promise<SceneView> => requireStructure().g
 
 export const saveScene = (id: number, contentJson: string, contentText: string): Promise<SceneView> =>
   requireStructure().saveScene(id, contentJson, contentText);
+
+/** '[v10]' Голос сцены (решение №33): сохранить стиль + авторскую ремарку сцены. */
+export const setSceneVoice = (
+  id: number,
+  styleId: number | null,
+  authorNote: string
+): Promise<SceneView> => requireStructure().setSceneVoice(id, styleId, authorNote);
 
 export const getLastScene = (bookId: number): Promise<LastSceneView | null> =>
   api ? api.structure.lastScene(bookId) : Promise.resolve(null);

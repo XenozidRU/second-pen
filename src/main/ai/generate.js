@@ -7,6 +7,11 @@
 //      (scene_character) целевой сцены;
 //   2. контекст книги: context.buildBookContext (референсы и персонажи как
 //      mentions, последние сцены) + промпт стиля, если выбран;
+//      '[v10]' (решение №33) голос сцены берётся из самой сцены
+//      (scene.style_id — сохранённый выбор из библиотеки стилей книги;
+//      req.styleId остаётся переопределением для API/тестов), а авторская
+//      ремарка сцены (scene.author_note) подмешивается в задание генерации
+//      через плейсхолдер {ремарка} промпта scene_task;
 //   3. стриминг: каждый чанк → событие 'gen:chunk' {requestId, delta};
 //   4. фаза «очеловечить» (тумблер): второй стриминг над результатом,
 //      событие 'gen:phase' {requestId, phase: 'generate'|'humanize'};
@@ -206,13 +211,27 @@ function buildStyleSection(styleId, bookId) {
   return body;
 }
 
-function buildGenerateMessages({ ctx, styleBody, scene, chapter, comment }) {
+/**
+ * '[v10]' Авторская ремарка сцены (решение №33, схема v10) для плейсхолдера
+ * {ремарка} промпта scene_task. Пустая ремарка → '' (в промпт ничего не
+ * попадает). Если пользовательский шаблон scene_task не содержит плейсхолдер,
+ * render() сам добавит ремарку в конец промпта (она в required) — данные не
+ * теряются (ТЗ 5.1.14).
+ */
+function buildRemarkSection(authorNote) {
+  const note = String(authorNote ?? '').trim();
+  if (!note) return '';
+  return `\n\nАвторская ремарка к сцене (постоянная инструкция автора о голосе и точке зрения):\n${note}`;
+}
+
+function buildGenerateMessages({ ctx, styleBody, scene, chapter, comment, authorNote }) {
   const sysParts = [ctx.systemPrompt];
   if (styleBody) {
     // WP7 (ТЗ 5.1.14): обёртка стиля — редактируемый промпт 'scene_style'.
     sysParts.push(promptsRepo.render('scene_style', { стиль: styleBody }));
   }
   // WP7: текст задания — редактируемый промпт 'scene_task' с плейсхолдерами.
+  // '[v10]': {ремарка} — постоянная авторская инструкция к сцене (голос/POV).
   const sceneLines = [`Сцена: «${scene.title || 'без названия'}»`];
   if (scene.synopsis && scene.synopsis.trim()) sceneLines.push(`Синопсис сцены: ${scene.synopsis.trim()}`);
   const chapterLines = [];
@@ -227,6 +246,7 @@ function buildGenerateMessages({ ctx, styleBody, scene, chapter, comment }) {
     сцена: sceneLines.join('\n'),
     // Перевод строки в конце блока главы даёт пустую строку перед «Требования:».
     глава: chapterLines.length ? `${chapterLines.join('\n')}\n` : '',
+    ремарка: buildRemarkSection(authorNote),
     комментарий: commentText
       ? `\n\nПожелания автора к тексту (комментарий к заданию):\n${commentText}`
       : ''
@@ -325,8 +345,20 @@ async function runGeneration(requestId, ctrl, sceneId, req) {
       ...characters.map((c) => ({ type: 'character', id: c.id, name: c.name }))
     ];
     const ctx = contextRepo.buildBookContext(bookId, { mentions, recentScenes: 2 });
-    const styleBody = buildStyleSection(req.styleId, bookId);
-    const messages = buildGenerateMessages({ ctx, styleBody, scene, chapter, comment: req.comment });
+    // '[v10]' (решение №33): голос сцены берётся из самой сцены
+    // (scene.style_id — сохранённый выбор из библиотеки стилей книги);
+    // req.styleId остаётся переопределением для API/тестов.
+    const effectiveStyleId =
+      req.styleId != null && req.styleId !== '' ? Number(req.styleId) : scene.style_id ?? null;
+    const styleBody = buildStyleSection(effectiveStyleId, bookId);
+    const messages = buildGenerateMessages({
+      ctx,
+      styleBody,
+      scene,
+      chapter,
+      comment: req.comment,
+      authorNote: scene.author_note
+    });
 
     // 2. Провайдер и модель.
     rp = aiCore.resolveChatProvider();

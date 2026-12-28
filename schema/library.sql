@@ -4,7 +4,7 @@
 -- Файл БД:      %APPDATA%\kabir-cabinet\library.db (+ папка ассетов рядом)
 -- СУБД:         SQLite, доступ через better-sqlite3.
 --                При каждом подключении обязательно: PRAGMA foreign_keys = ON;
--- Версия схемы: PRAGMA user_version = 9  (и дублируется в таблице meta)
+-- Версия схемы: PRAGMA user_version = 10  (и дублируется в таблице meta)
 -- Основание:    ТЗ «Кабинет Кабира» v1.2 от 12.12.2026, раздел 6 «Модель
 --               данных»; функциональные требования — разделы 5.1–5.3.
 -- История версий:
@@ -49,6 +49,13 @@
 --        временным PRAGMA foreign_keys=OFF; пересоздание частичных
 --        уникальных индексов и триггеров связей; перед миграцией —
 --        синхронный бэкап VACUUM INTO).
+--   v10 — 28.12.2026 («ядро в поток», Фаза 4; решение №33 — пер-сценный
+--        авторский голос): у scene появляются style_id (голос сцены — стиль
+--        из библиотеки стилей книги; FK → style, ON DELETE SET NULL: удаление
+--        стиля снимает голос сцены) и author_note (авторская ремарка,
+--        подмешивается в промпт генерации сцены). ALTER TABLE ADD COLUMN —
+--        идемпотентно, в транзакции; перед миграцией — синхронный бэкап
+--        VACUUM INTO. Миграция v9→v10: src/main/migrations.js.
 --
 -- Соглашения:
 --   * id              — INTEGER PRIMARY KEY AUTOINCREMENT;
@@ -125,7 +132,7 @@
 -- ============================================================================
 
 PRAGMA foreign_keys = ON;
-PRAGMA user_version = 9;
+PRAGMA user_version = 10;
 
 BEGIN;
 
@@ -399,7 +406,16 @@ CREATE TABLE scene (
     word_count   INTEGER NOT NULL DEFAULT 0,
     sort_order   INTEGER NOT NULL DEFAULT 0,
     created_at   TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
+    updated_at   TEXT NOT NULL DEFAULT (datetime('now')),
+    -- '[v10]' Пер-сценный авторский голос (решение №33, план «ядро в поток»,
+    -- Фаза 4): style_id — голос сцены, стиль из библиотеки стилей книги
+    -- (NULL — голос не выбран; ON DELETE SET NULL: удаление стиля снимает
+    -- голос сцены); author_note — авторская ремарка (постоянная инструкция
+    -- голоса/точки зрения), подмешивается в промпт генерации. Колонки в конце
+    -- таблицы — так их добавляет миграция v9→v10 (ALTER ADD COLUMN), чтобы
+    -- свежая и мигрированная БД совпадали по структуре.
+    style_id     INTEGER REFERENCES style(id) ON DELETE SET NULL,
+    author_note  TEXT NOT NULL DEFAULT ''
 );
 
 CREATE INDEX ix_scene_chapter ON scene(chapter_id, sort_order);
@@ -725,7 +741,7 @@ END;
 -- 12. Служебные записи
 -- ============================================================================
 
-INSERT INTO meta(key, value) VALUES ('schema_version', '9');
+INSERT INTO meta(key, value) VALUES ('schema_version', '10');
 
 COMMIT;
 
@@ -754,6 +770,8 @@ COMMIT;
 -- v8→v9 — «серийная база знаний»: book_id допускает NULL и добавлен series_id
 -- у character/world_category/world_element/plotline/relationship (CHECK ровно
 -- одна область — книга или серия), пересобраны уникальные индексы и триггеры
--- связей);
+-- связей); v9→v10 — пер-сценный авторский голос (решение №33): ALTER TABLE
+-- scene ADD COLUMN style_id (FK → style, ON DELETE SET NULL) + author_note
+-- (TEXT NOT NULL DEFAULT '');
 -- db.init применяет миграции автоматически, перед первой миграцией делается
 -- синхронный бэкап (VACUUM INTO + копия ассетов, запись в таблицу backup).

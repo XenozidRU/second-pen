@@ -706,6 +706,16 @@ export default function StructureTab({ book, onOpenScene, scope = 'book', focus,
       <span className="tree-row__title" title={scene.title}>
         {scene.title}
       </span>
+      {/* '[v10]' Индикатор голоса сцены (решение №33): какой стиль книги
+          назначен сцене. Голос выбирается на вкладке «Текст». */}
+      {scene.style_name && (
+        <span
+          className="badge badge--small badge--voice"
+          title={`Голос сцены: «${scene.style_name}» (стиль из библиотеки книги)`}
+        >
+          {scene.style_name}
+        </span>
+      )}
       <span className="tree-row__meta tree-row__meta--grow" title={scene.preview ?? ''}>
         {scene.preview || '— пусто —'}
       </span>

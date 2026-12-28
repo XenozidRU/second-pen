@@ -21,6 +21,7 @@
 
 const MAX_NAME = 200; // названия линий/актов/глав/сцен/вех
 const MAX_TEXT = 5000; // описания и синопсисы
+const AUTHOR_NOTE_MAX = 2000; // '[v10]' авторская ремарка сцены (решение №33)
 
 /** @type {import('better-sqlite3').Database | null} */
 let dbh = null;
@@ -128,6 +129,15 @@ function nextSortOrder(table, parentColumn, parentId) {
   return row.next;
 }
 
+// '[v10]' Полный набор полей сцены + имя стиля голоса (LEFT JOIN — стиль мог
+// быть удалён: FK ON DELETE SET NULL обнуляет scene.style_id). Используется
+// во всех чтениях одной сцены (getScene и возвраты create/update/save/move).
+const SCENE_SELECT = `SELECT s.id, s.chapter_id, s.title, s.synopsis, s.content_json, s.content_text,
+        s.word_count, s.sort_order, s.style_id, s.author_note, s.created_at, s.updated_at,
+        st.name AS style_name
+   FROM scene s
+   LEFT JOIN style st ON st.id = s.style_id`;
+
 // --- Дерево структуры ----------------------------------------------------------
 
 /**
@@ -167,10 +177,12 @@ function getBookStructure(bookId) {
   const scenes = dbh
     .prepare(
       `SELECT s.id, s.chapter_id, s.title, s.synopsis, s.word_count, s.sort_order, s.updated_at,
+              s.style_id, st.name AS style_name,
               LENGTH(s.content_text) AS char_count,
               TRIM(SUBSTR(s.content_text, 1, 80)) AS preview
          FROM scene s
          JOIN chapter c ON c.id = s.chapter_id
+         LEFT JOIN style st ON st.id = s.style_id
         WHERE c.book_id = ?
         ORDER BY s.sort_order ASC, s.id ASC`
     )
@@ -448,12 +460,7 @@ function createScene(chapterId, title, synopsis) {
     .prepare('INSERT INTO scene (chapter_id, title, synopsis, sort_order) VALUES (?, ?, ?, ?)')
     .run(ch.id, head, syn, nextSortOrder('scene', 'chapter_id', ch.id));
   touchBook(ch.book_id);
-  return dbh
-    .prepare(
-      `SELECT id, chapter_id, title, synopsis, content_json, content_text, word_count, sort_order, created_at, updated_at
-         FROM scene WHERE id = ?`
-    )
-    .get(info.lastInsertRowid);
+  return dbh.prepare(`${SCENE_SELECT} WHERE s.id = ?`).get(info.lastInsertRowid);
 }
 
 function updateScene(id, title, synopsis) {
@@ -464,12 +471,7 @@ function updateScene(id, title, synopsis) {
     .prepare('UPDATE scene SET title = ?, synopsis = ? WHERE id = ?')
     .run(cleanName(title, 'Сцена'), cleanText(synopsis, 'Синопсис'), existing.id);
   touchBook(bookIdOfChapter(existing.chapter_id));
-  return dbh
-    .prepare(
-      `SELECT id, chapter_id, title, synopsis, content_json, content_text, word_count, sort_order, created_at, updated_at
-         FROM scene WHERE id = ?`
-    )
-    .get(existing.id);
+  return dbh.prepare(`${SCENE_SELECT} WHERE s.id = ?`).get(existing.id);
 }
 
 function bookIdOfChapter(chapterId) {
@@ -487,15 +489,11 @@ function deleteScene(id) {
   fireHook('onSceneDeleted', row.id, bookId);
 }
 
-/** Полный текст сцены (для редактора). */
+/** Полный текст сцены (для редактора). '[v10]'+ голос сцены (style_id,
+ *  author_note, style_name). */
 function getScene(id) {
   requireReady();
-  const row = dbh
-    .prepare(
-      `SELECT id, chapter_id, title, synopsis, content_json, content_text, word_count, sort_order, created_at, updated_at
-         FROM scene WHERE id = ?`
-    )
-    .get(Number(id));
+  const row = dbh.prepare(`${SCENE_SELECT} WHERE s.id = ?`).get(Number(id));
   if (!row) throw new Error('Сцена не найдена');
   return row;
 }
@@ -524,6 +522,40 @@ function saveScene(id, contentJson, contentText) {
   const savedRow = dbh.prepare('SELECT chapter_id FROM scene WHERE id = ?').get(sid);
   fireHook('onSceneSaved', sid, savedRow ? bookIdOfChapter(savedRow.chapter_id) : null);
   return getScene(sid);
+}
+
+/**
+ * '[v10]' Голос сцены (решение №33, план «ядро в поток» Фаза 4): стиль из
+ * библиотеки стилей книги (styleId — id стиля или null/'' — «без стиля») +
+ * авторская ремарка (постоянная инструкция автора к сцене: голос/точка
+ * зрения/фокализация). Оба поля сохраняются в сцену и подмешиваются в промпт
+ * генерации (ai/generate.js). Стиль должен принадлежать книге сцены.
+ */
+function setSceneVoice(id, styleId, authorNote) {
+  requireReady();
+  const sid = Number(id);
+  const existing = dbh.prepare('SELECT * FROM scene WHERE id = ?').get(sid);
+  if (!existing) throw new Error('Сцена не найдена');
+
+  let styleVal = null;
+  if (styleId != null && styleId !== '') {
+    const st = dbh.prepare('SELECT id, book_id FROM style WHERE id = ?').get(Number(styleId));
+    if (!st) throw new Error('Стиль не найден');
+    const bookId = bookIdOfChapter(existing.chapter_id);
+    if (st.book_id !== bookId) throw new Error('Стиль принадлежит другой книге');
+    styleVal = st.id;
+  }
+
+  const note = String(authorNote ?? '');
+  if (note.length > AUTHOR_NOTE_MAX) {
+    throw new Error(`Авторская ремарка слишком длинная: ${note.length} знаков (лимит ${AUTHOR_NOTE_MAX})`);
+  }
+
+  dbh
+    .prepare('UPDATE scene SET style_id = ?, author_note = ? WHERE id = ?')
+    .run(styleVal, note.trim(), existing.id);
+  touchBook(bookIdOfChapter(existing.chapter_id));
+  return getScene(existing.id);
 }
 
 /** Перенос сцены в другую главу («Встроить сцену в сюжет», ТЗ 5.1.5). */
@@ -790,6 +822,8 @@ function registerIpc(ipcMain) {
   ipcMain.handle('scene:move', (_e, sceneId, chapterId) => moveScene(sceneId, chapterId));
   ipcMain.handle('scene:get', (_e, id) => getScene(id));
   ipcMain.handle('scene:save', (_e, id, contentJson, contentText) => saveScene(id, contentJson, contentText));
+  // '[v10]' Голос сцены (решение №33): стиль книги + авторская ремарка.
+  ipcMain.handle('scene:set-voice', (_e, id, styleId, authorNote) => setSceneVoice(id, styleId, authorNote));
   ipcMain.handle('scene:last', (_e, bookId) => getLastScene(bookId));
 
   ipcMain.handle('keypoint:create', (_e, chapterId, plotlineId, title, description) =>
@@ -829,6 +863,7 @@ module.exports = {
   deleteScene,
   getScene,
   saveScene,
+  setSceneVoice,
   moveScene,
   getLastScene,
   reorderItems,
@@ -839,5 +874,6 @@ module.exports = {
   listSceneVersions,
   saveSceneVersion,
   restoreSceneVersion,
-  countWords
+  countWords,
+  AUTHOR_NOTE_MAX
 };

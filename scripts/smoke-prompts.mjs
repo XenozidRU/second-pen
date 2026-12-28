@@ -209,11 +209,36 @@ try {
 
   check('chat_system: рендер без плейсхолдеров содержит роль', prompts.render('chat_system').includes('Второе перо'));
   check('humanize: {текст} подставлен', prompts.render('humanize', { текст: 'ЖИВОЙ ТЕКСТ' }).includes('ЖИВОЙ ТЕКСТ'));
-  const taskRender = prompts.render('scene_task', { сцена: 'СЦЕНА-А', глава: '', комментарий: '' });
+  const taskRender = prompts.render('scene_task', { сцена: 'СЦЕНА-А', глава: '', ремарка: '', комментарий: '' });
   check(
-    'scene_task: пустые глава/комментарий свёрнуты, плейсхолдеров нет',
+    'scene_task: пустые глава/ремарка/комментарий свёрнуты, плейсхолдеров нет',
     taskRender.includes('СЦЕНА-А') && !taskRender.includes('{') && !/\n{3,}/.test(taskRender)
   );
+  // '[v10]' (решение №33): авторская ремарка сцены попадает в промпт через
+  // {ремарка}; если пользовательский шаблон не содержит плейсхолдер, ремарка
+  // добавляется в конец (required — данные не теряются, ТЗ 5.1.14).
+  const taskNote = prompts.render('scene_task', {
+    сцена: 'СЦЕНА-Б',
+    глава: '',
+    ремарка: '\n\nАвторская ремарка к сцене:\nот лица героя',
+    комментарий: ''
+  });
+  check(
+    'scene_task v10: {ремарка} подставлен в шаблон',
+    taskNote.includes('от лица героя') && !taskNote.includes('{ремарка}')
+  );
+  prompts.save('scene_task', 'Напиши сцену.\n\n{сцена}');
+  const taskNoNote = prompts.render('scene_task', {
+    сцена: 'СЦЕНА-В',
+    глава: '',
+    ремарка: '\n\nАвторская ремарка к сцене:\nинтерлюдия от 3-го лица',
+    комментарий: ''
+  });
+  check(
+    'scene_task v10: шаблон без {ремарка} — ремарка добавлена в конец (required)',
+    taskNoNote.includes('интерлюдия от 3-го лица') && taskNoNote.trim().endsWith('интерлюдия от 3-го лица')
+  );
+  prompts.reset('scene_task');
   check('scene_style: {стиль} подставлен', prompts.render('scene_style', { стиль: 'ГОЛОС АВТОРА' }).includes('ГОЛОС АВТОРА'));
   check('edit_check: {текст} подставлен', prompts.render('edit_check', { текст: 'ФРАГМЕНТ' }).includes('ФРАГМЕНТ'));
 

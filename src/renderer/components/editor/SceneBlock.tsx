@@ -389,6 +389,16 @@ export default function SceneBlock({
             {scene.title}
           </button>
         )}
+        {/* '[v10]' Индикатор голоса сцены (решение №33): виден, каким стилем
+            книги написана сцена. Голос выбирается на вкладке «Текст». */}
+        {scene.style_name && (
+          <span
+            className="badge badge--small badge--voice"
+            title={`Голос сцены: «${scene.style_name}» (стиль из библиотеки книги)`}
+          >
+            {scene.style_name}
+          </span>
+        )}
         <span className="editor-scene__spacer" />
         <RowMenu
           label={`Сцена: ${scene.title}`}

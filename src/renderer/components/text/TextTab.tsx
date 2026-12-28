@@ -3,6 +3,7 @@ import {
   applySceneSync,
   getTree,
   getGenContextPreview,
+  getScene,
   listCharactersForBook,
   listSceneChars,
   listSceneRefs,
@@ -15,6 +16,7 @@ import {
   onSyncProposal,
   setSceneChars,
   setSceneRefs,
+  setSceneVoice,
   startGeneration,
   startSceneSync,
   stopGeneration,
@@ -32,13 +34,21 @@ import SyncDialog from './SyncDialog';
 
 // Панель генерации текста сцены (WP6, ТЗ 5.1.6): выбор главы/сцены,
 // «Определить контекст», мультивыбор сцен-референсов, чипы персонажей,
-// «Стиль написания», тумблер «Очеловечить текст», комментарии (лимит 1000),
-// стриминг результата с сохранением в сцену. «Синхронизировать по тексту
-// сцены» (WP10): сверка с базой знаний, предложения — только с подтверждением
-// автора (решение О4).
+// «Голос сцены» (стиль из библиотеки книги), тумблер «Очеловечить текст»,
+// комментарии (лимит 1000), стриминг результата с сохранением в сцену.
+// '[v10]' (решение №33, Фаза 4 «ядро в поток»): голос сцены (style_id) и
+// авторская ремарка (author_note) ПРИВЯЗАНЫ К СЦЕНЕ — при выборе сцены
+// загружаются её стиль и ремарка (не сбрасываются), выбор стиля и правка
+// ремарки сохраняются в сцену (scene:set-voice) и подмешиваются в промпт
+// генерации. «Синхронизировать по тексту сцены» (WP10): сверка с базой
+// знаний, предложения — только с подтверждением автора (решение О4).
 
 const COMMENT_MAX = 1000;
+/** '[v10]' Лимит авторской ремарки (совпадает с AUTHOR_NOTE_MAX в structure.js). */
+const NOTE_MAX = 2000;
 const sceneKey = (bookId: number) => `kabir.texttab.scene.${bookId}`;
+
+type NoteSaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
 
 interface ChapterOption {
   id: number;
@@ -80,6 +90,13 @@ export default function TextTab({ book, onOpenScene }: TextTabProps) {
   const [refsDialog, setRefsDialog] = useState(false);
   const [styles, setStyles] = useState<StyleView[]>([]);
   const [styleId, setStyleId] = useState<number | ''>('');
+  // '[v10]' Авторская ремарка сцены (решение №33): черновик + сохранённое
+  // значение (для индикатора «сохранено») + состояние сохранения.
+  const [authorNote, setAuthorNote] = useState('');
+  const [savedNote, setSavedNote] = useState('');
+  const [noteSaveState, setNoteSaveState] = useState<NoteSaveState>('idle');
+  const [noteSaveError, setNoteSaveError] = useState<string | null>(null);
+  const noteTimerRef = useRef<number | null>(null);
   const [humanize, setHumanize] = useState(false);
   const [comment, setComment] = useState('');
 
@@ -132,6 +149,11 @@ export default function TextTab({ book, onOpenScene }: TextTabProps) {
     setSyncDialog(false);
     setSyncResult(null);
     setSyncNote(null);
+    setStyleId('');
+    setAuthorNote('');
+    setSavedNote('');
+    setNoteSaveState('idle');
+    setNoteSaveError(null);
     reload().catch((e) => setError(e instanceof Error ? e.message : String(e)));
   }, [reload]);
 
@@ -169,9 +191,16 @@ export default function TextTab({ book, onOpenScene }: TextTabProps) {
   const loadSceneData = useCallback(
     async (sid: number) => {
       try {
-        const [r, c] = await Promise.all([listSceneRefs(sid), listSceneChars(sid)]);
+        // '[v10]' Голос сцены (решение №33): загружаем стиль и ремарку СЦЕНЫ
+        // (не сбрасываем на «без стиля» при каждом выборе сцены).
+        const [r, c, sc] = await Promise.all([listSceneRefs(sid), listSceneChars(sid), getScene(sid)]);
         setRefs(r);
         setCharIds(c.map((x) => x.id));
+        setStyleId(sc.style_id ?? '');
+        setAuthorNote(sc.author_note ?? '');
+        setSavedNote(sc.author_note ?? '');
+        setNoteSaveState('idle');
+        setNoteSaveError(null);
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
       }
@@ -192,6 +221,11 @@ export default function TextTab({ book, onOpenScene }: TextTabProps) {
     } else {
       setRefs([]);
       setCharIds([]);
+      setStyleId('');
+      setAuthorNote('');
+      setSavedNote('');
+      setNoteSaveState('idle');
+      setNoteSaveError(null);
     }
   }, [sceneId, book.id, loadSceneData]);
 
@@ -276,6 +310,81 @@ export default function TextTab({ book, onOpenScene }: TextTabProps) {
       setError(e instanceof Error ? e.message : String(e));
       setCharIds(charIds);
     }
+  };
+
+  // --- '[v10]' Голос сцены (решение №33) ---------------------------------------
+  //
+  // Голос (стиль) и авторская ремарка привязаны к сцене: выбор стиля сохраняется
+  // сразу (scene:set-voice), ремарка — автосохранением с задержкой 800 мс
+  // (паттерн ConceptTab). Оба поля подмешиваются в промпт генерации бэкендом.
+
+  const activeStyleName = useMemo(
+    () => (styleId === '' ? null : styles.find((s) => s.id === styleId)?.name ?? null),
+    [styles, styleId]
+  );
+  // Актуальный выбор стиля для отложенного сохранения ремарки (иначе таймер
+  // мог бы записать устаревший styleId, если стиль сменили во время ввода).
+  const styleIdRef = useRef<number | ''>('');
+  styleIdRef.current = styleId;
+
+  // Очистка отложенного сохранения при размонтировании.
+  useEffect(
+    () => () => {
+      if (noteTimerRef.current) window.clearTimeout(noteTimerRef.current);
+    },
+    []
+  );
+
+  const persistVoice = useCallback(
+    async (nextStyle: number | '', nextNote: string) => {
+      if (sceneId === '') return;
+      setNoteSaveState('saving');
+      setNoteSaveError(null);
+      try {
+        const updated = await setSceneVoice(
+          Number(sceneId),
+          nextStyle === '' ? null : Number(nextStyle),
+          nextNote
+        );
+        setStyleId(updated.style_id ?? '');
+        setAuthorNote(updated.author_note ?? '');
+        setSavedNote(updated.author_note ?? '');
+        setNoteSaveState('saved');
+      } catch (e) {
+        setNoteSaveState('error');
+        setNoteSaveError(e instanceof Error ? e.message : String(e));
+      }
+    },
+    [sceneId]
+  );
+
+  const changeStyle = async (value: number | '') => {
+    if (sceneId === '' || streaming) return;
+    const prev = styleId;
+    setStyleId(value); // оптимистично — выбор стиля виден сразу
+    // Отложенное сохранение ремарки больше не нужно: сам сохраняем пару
+    // «стиль + текущий черновик ремарки» одним вызовом.
+    if (noteTimerRef.current) {
+      window.clearTimeout(noteTimerRef.current);
+      noteTimerRef.current = null;
+    }
+    try {
+      await setSceneVoice(Number(sceneId), value === '' ? null : Number(value), authorNote);
+      setSavedNote(authorNote);
+      setNoteSaveState('idle');
+    } catch (e) {
+      setStyleId(prev); // не сохранилось — возвращаем прежний выбор
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const onNoteChange = (value: string) => {
+    if (sceneId === '' || streaming) return;
+    setAuthorNote(value);
+    setNoteSaveState('dirty');
+    setNoteSaveError(null);
+    if (noteTimerRef.current) window.clearTimeout(noteTimerRef.current);
+    noteTimerRef.current = window.setTimeout(() => void persistVoice(styleIdRef.current, value), 800);
   };
 
   const saveRefs = async (ids: number[]) => {
@@ -466,12 +575,16 @@ export default function TextTab({ book, onOpenScene }: TextTabProps) {
               <button type="button" className="btn btn--small btn--ghost" onClick={() => setRefsDialog(true)} disabled={sceneId === ''}>
                 Сцены-референсы{refs.length ? ` (${refs.length})` : ''}
               </button>
-              <label className="gen__style-select">
-                <span className="field__label">Стиль написания</span>
+              <label
+                className="gen__style-select"
+                title="Голос сцены — стиль из библиотеки стилей книги. Выбор сохраняется в сцену (решение №33) и попадает в промпт генерации."
+              >
+                <span className="field__label">Голос сцены</span>
                 <select
                   className="input input--small"
                   value={styleId}
-                  onChange={(e) => setStyleId(e.target.value === '' ? '' : Number(e.target.value))}
+                  onChange={(e) => void changeStyle(e.target.value === '' ? '' : Number(e.target.value))}
+                  disabled={streaming}
                 >
                   <option value="">Без стиля</option>
                   {styles.map((s) => (
@@ -500,6 +613,16 @@ export default function TextTab({ book, onOpenScene }: TextTabProps) {
                   </span>
                 ))}
               </div>
+            )}
+
+            {/* '[v10]' Индикатор голоса сцены (решение №33): какой голос и
+                есть ли авторская ремарка — видно прямо в «Тексте». */}
+            {sceneId !== '' && (
+              <p className="gen__voice" title="Голос и авторская ремарка привязаны к сцене: сохраняются автоматически и подмешиваются в промпт генерации.">
+                Голос сцены:{' '}
+                <b>{activeStyleName ? `«${activeStyleName}»` : 'не выбран'}</b>
+                {authorNote.trim() ? ' · авторская ремарка есть' : ' · без ремарки'}
+              </p>
             )}
 
             {characters.length > 0 && (
@@ -537,6 +660,38 @@ export default function TextTab({ book, onOpenScene }: TextTabProps) {
 
           {/* Комментарии и запуск */}
           <div className="card gen__run">
+            {/* '[v10]' Авторская ремарка сцены (решение №33): постоянная
+                инструкция автора о голосе/точке зрения; сохраняется в сцену
+                (автосохранение с задержкой) и попадает в промпт генерации. */}
+            <label className="field">
+              <span className="field__label">
+                Авторская ремарка к сцене{' '}
+                <span className={`gen__note-state gen__note-state--${noteSaveState}`}>
+                  {noteSaveState === 'error'
+                    ? noteSaveError || 'Ошибка сохранения'
+                    : noteSaveState === 'saving'
+                      ? 'Сохранение…'
+                      : noteSaveState === 'saved'
+                        ? 'Сохранено'
+                        : noteSaveState === 'dirty'
+                          ? 'Есть изменения…'
+                          : ''}
+                </span>
+                <span className={`gen__counter${authorNote.length > NOTE_MAX - 200 ? ' gen__counter--warn' : ''}`}>
+                  {authorNote.length} / {NOTE_MAX}
+                </span>
+              </span>
+              <textarea
+                className="input dialog-form__textarea"
+                rows={2}
+                maxLength={NOTE_MAX}
+                placeholder="Постоянная инструкция голоса и точки зрения, например: «от лица героя», «интерлюдия от 3-го лица: ограниченный фокал», «объективная камера», «всеведающий рассказчик»…"
+                value={authorNote}
+                disabled={streaming}
+                onChange={(e) => onNoteChange(e.target.value)}
+              />
+            </label>
+
             <label className="field">
               <span className="field__label">
                 Комментарии к заданию{' '}

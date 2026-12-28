@@ -4,6 +4,8 @@
 // Транзакционно дублируются: концепция, основы мира (категории/элементы),
 // персонажи (+атрибуты, связи, изображения), структура (линии→акты→главы→
 // сцены с текстом, ключевые точки), стили (+образцы) и файлы ассетов.
+// '[v10]' (решение №33): у сцен копируются авторская ремарка (author_note)
+// и голос (style_id — переносится на стили книги-копии через карту id).
 // НЕ копируются (по решению плана WP8): чаты/сообщения, версии сцен, RAG-индекс,
 // журнал расхода — копия начинается с чистого ИИ-истории.
 // ============================================================================
@@ -186,17 +188,21 @@ function copyBook(bookId) {
       chapterMap.set(c.id, Number(r.lastInsertRowid));
     }
     const sceneMap = new Map();
+    // '[v10]' Голос сцены (решение №33): style_id переносится после копирования
+    // стилей (секция 7) — там строится карта старых id → новых.
+    const sceneVoicePairs = [];
     for (const s of dbh
       .prepare('SELECT s.* FROM scene s JOIN chapter c ON c.id = s.chapter_id WHERE c.book_id = ? ORDER BY c.sort_order, c.id, s.sort_order, s.id')
       .all(srcId)) {
       const r = dbh
         .prepare(
-          `INSERT INTO scene (chapter_id, title, synopsis, content_json, content_text, word_count, sort_order)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO scene (chapter_id, title, synopsis, content_json, content_text, word_count, sort_order, author_note)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
         )
-        .run(chapterMap.get(s.chapter_id), s.title, s.synopsis, s.content_json, s.content_text, s.word_count, s.sort_order);
+        .run(chapterMap.get(s.chapter_id), s.title, s.synopsis, s.content_json, s.content_text, s.word_count, s.sort_order, s.author_note ?? '');
       const newSceneId = Number(r.lastInsertRowid);
       sceneMap.set(s.id, newSceneId);
+      if (s.style_id != null) sceneVoicePairs.push({ newSceneId, srcStyleId: s.style_id });
       // Участники сцены.
       for (const sc of dbh.prepare('SELECT character_id FROM scene_character WHERE scene_id = ?').all(s.id)) {
         if (charMap.has(sc.character_id)) {
@@ -224,8 +230,9 @@ function copyBook(bookId) {
         .run(newId, sm.text);
       sampleMap.set(sm.id, Number(r.lastInsertRowid));
     }
+    const styleMap = new Map(); // '[v10]': старый style.id → новый (для голоса сцен)
     for (const st of dbh.prepare('SELECT * FROM style WHERE book_id = ? ORDER BY sort_order, id').all(srcId)) {
-      dbh
+      const r = dbh
         .prepare(
           `INSERT INTO style (book_id, name, prompt_body, source_sample_id, sort_order)
            VALUES (?, ?, ?, ?, ?)`
@@ -237,6 +244,15 @@ function copyBook(bookId) {
           st.source_sample_id != null && sampleMap.has(st.source_sample_id) ? sampleMap.get(st.source_sample_id) : null,
           st.sort_order
         );
+      styleMap.set(st.id, Number(r.lastInsertRowid));
+    }
+
+    // '[v10]' Голос сцен: style_id переносится на новые стили книги-копии
+    // (сцены, у которых стиль не скопировался, остаются без голоса — SET NULL).
+    for (const { newSceneId, srcStyleId } of sceneVoicePairs) {
+      if (styleMap.has(srcStyleId)) {
+        dbh.prepare('UPDATE scene SET style_id = ? WHERE id = ?').run(styleMap.get(srcStyleId), newSceneId);
+      }
     }
 
     return bookView(newId);

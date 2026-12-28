@@ -1259,6 +1259,17 @@ code {
   font-size: 11px;
 }
 
+/* '[v10]' Бейдж голоса сцены (решение №33): в «Структуре» и «Редакторе»
+    видно, каким стилем написана сцена. */
+.badge--voice {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .input--small {
   padding: 4px 8px;
   font-size: 12px;
@@ -3224,6 +3235,41 @@ code {
 .gen__counter--warn,
 .styles-counter--warn {
   color: #d97706;
+}
+
+/* '[v10]' Индикатор голоса сцены (решение №33): «Голос сцены: «…» · ремарка». */
+.gen__voice {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.gen__voice b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* '[v10]' Состояние сохранения авторской ремарки (паттерн concept-save). */
+.gen__note-state {
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.gen__note-state--dirty {
+  color: #d97706;
+}
+
+.gen__note-state--saving {
+  color: var(--muted);
+}
+
+.gen__note-state--saved {
+  color: #16a34a;
+}
+
+.gen__note-state--error {
+  color: #dc2626;
 }
 
 .gen__run-row {

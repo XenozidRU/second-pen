@@ -32,8 +32,8 @@ try {
   const context = require(path.join(root, 'src', 'main', 'context.js'));
 
   const st = db.init(tmpDir);
-  check('БД инициализирована (v9)', st.tables > 0, `таблиц: ${st.tables}`);
-  check('user_version = 9', db.handle().pragma('user_version', { simple: true }) === 9);
+  check('БД инициализирована (v10)', st.tables > 0, `таблиц: ${st.tables}`);
+  check('user_version = 10', db.handle().pragma('user_version', { simple: true }) === 10);
 
   const assets = path.join(tmpDir, 'assets');
   library.configure({ db: db.handle(), assets });

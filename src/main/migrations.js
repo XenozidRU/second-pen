@@ -31,6 +31,11 @@
 // world_element → world_category; act/key_point → plotline), и DROP TABLE
 // при включённых FK каскадно уничтожил бы их строки. Заодно пересоздаются
 // частичные уникальные индексы ребёр и триггеры обратной связи (обе области).
+// Схема v10 (28.12.2026 — «ядро в поток», Фаза 4; решение №33 — пер-сценный
+// авторский голос): у scene появляются style_id (голос сцены — стиль из
+// библиотеки стилей книги, FK → style, ON DELETE SET NULL) и author_note
+// (авторская ремарка, подмешивается в промпт генерации). ALTER TABLE ADD
+// COLUMN — идемпотентно, в одной транзакции; CHECK-ограничений не меняет.
 //
 // Вызывается из db.init() для существующих БД, где user_version < SCHEMA_VERSION.
 // Перед первой миграцией db.init делает синхронный бэкап (backups.
@@ -770,6 +775,46 @@ function migrateV8toV9(db) {
   }
 }
 
+/**
+ * v9 → v10 (28.12.2026 — «ядро в поток», Фаза 4; решение №33 — пер-сценный
+ * авторский голос). У сцены появляются два поля:
+ *   style_id    — голос сцены: стиль из библиотеки стилей книги (FK → style,
+ *                 ON DELETE SET NULL: удаление стиля снимает голос сцены,
+ *                 строка сцены остаётся);
+ *   author_note — авторская ремарка (постоянная инструкция автора к сцене:
+ *                 голос/точка зрения/фокализация), подмешивается в промпт
+ *                 генерации (ai/generate.js).
+ * CHECK-ограничений не затрагивает — достаточно ALTER TABLE ADD COLUMN
+ * (идемпотентно: колонки добавляются только при отсутствии). Данные строк
+ * полностью сохраняются (style_id NULL, author_note '' — голос не выбран).
+ */
+function migrateV9toV10(db) {
+  // Идемпотентность: смотрим на фактическую структуру scene, а не только на
+  // user_version — возможно, предыдущая попытка прервалась.
+  if (columnExists(db, 'scene', 'style_id') && columnExists(db, 'scene', 'author_note')) {
+    // Колонки уже на месте (прерванная попытка) — просто версии.
+    db.exec("UPDATE meta SET value = '10' WHERE key = 'schema_version'");
+    db.pragma('user_version = 10');
+    return;
+  }
+
+  db.exec('BEGIN');
+  try {
+    db.exec(`
+      ALTER TABLE scene ADD COLUMN style_id INTEGER REFERENCES style(id) ON DELETE SET NULL;
+      ALTER TABLE scene ADD COLUMN author_note TEXT NOT NULL DEFAULT '';
+    `);
+
+    // Служебные версии.
+    db.exec("UPDATE meta SET value = '10' WHERE key = 'schema_version'");
+    db.pragma('user_version = 10');
+    db.exec('COMMIT');
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch { /* транзакция могла уже откатиться */ }
+    throw new Error(`Миграция схемы v9→v10 не удалась: ${e.message}`);
+  }
+}
+
 const MIGRATIONS = {
   1: migrateV1toV2,
   2: migrateV2toV3,
@@ -778,7 +823,8 @@ const MIGRATIONS = {
   5: migrateV5toV6,
   6: migrateV6toV7,
   7: migrateV7toV8,
-  8: migrateV8toV9
+  8: migrateV8toV9,
+  9: migrateV9toV10
 };
 
 /**
@@ -823,5 +869,6 @@ module.exports = {
   migrateV5toV6,
   migrateV6toV7,
   migrateV7toV8,
-  migrateV8toV9
+  migrateV8toV9,
+  migrateV9toV10
 };

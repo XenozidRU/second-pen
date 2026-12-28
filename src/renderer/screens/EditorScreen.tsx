@@ -24,6 +24,9 @@ interface EditorScene {
   char_count: number;
   preview: string | null;
   contentJson: string | null;
+  /** '[v10]' Голос сцены (решение №33): стиль книги (null — не выбран). */
+  style_id: number | null;
+  style_name: string | null;
 }
 
 interface EditorChapter {
@@ -163,7 +166,10 @@ export default function EditorScreen({ book, initialSceneId, onBack, onOpenStruc
                   updated_at: f.updated_at,
                   char_count: (f.content_text ?? '').length,
                   preview: (f.content_text ?? '').trim().slice(0, 80) || null,
-                  contentJson: f.content_json
+                  contentJson: f.content_json,
+                  // '[v10]' Голос сцены (решение №33) — для индикатора в шапке блока.
+                  style_id: f.style_id ?? null,
+                  style_name: f.style_name ?? null
                 }))
               });
             }
