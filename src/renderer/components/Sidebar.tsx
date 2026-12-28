@@ -1,13 +1,9 @@
 export type ScreenId = 'library' | 'project' | 'models' | 'studio' | 'editor' | 'settings' | 'covers' | 'audio';
-export type WorkMode = 'text' | 'covers' | 'audio';
 export type ThemeMode = 'light' | 'dark' | 'system';
 
 interface SidebarProps {
   active: ScreenId;
   onNavigate: (id: ScreenId) => void;
-  /** WP13: активный рабочий режим (Текст/Обложки). */
-  mode: WorkMode;
-  onSetMode: (mode: WorkMode) => void;
   themeMode: ThemeMode;
   onThemeChange: (mode: ThemeMode) => void;
   onAbout: () => void;
@@ -16,15 +12,19 @@ interface SidebarProps {
   schemaVersion?: number | null;
 }
 
-// Боковая панель по ТЗ 7.2. «Арт-студия» — WP12 (фаза 2);
-// «Режим» Текст/Обложки — WP13 (план фаза 2 §3, решение О5);
-// «Аудио» — WP18 (план фаза 3): экран озвучки и аудиокниг.
+// Боковая панель по ТЗ 7.2. «Арт-студия» — WP12 (фаза 2); «Аудио» — WP18
+// (план фаза 3): экран озвучки и аудиокниг.
+// Фаза 1 «ядро в поток» (решение №34 от 28.12.2026, изменяет решение №16):
+// переключатель «Режим» (Текст/Обложки/Аудио) удалён — единая ось навигации;
+// «Обложки» и «Аудио» — обычные пункты меню.
 const ITEMS: { id: ScreenId; label: string }[] = [
   { id: 'library', label: 'Библиотека' },
   { id: 'project', label: 'Проект' },
   { id: 'models', label: 'Модели' },
   { id: 'studio', label: 'Арт-студия' },
+  { id: 'covers', label: 'Обложки' },
   { id: 'editor', label: 'Редактор' },
+  { id: 'audio', label: 'Аудио' },
   { id: 'settings', label: 'Настройки' }
 ];
 
@@ -37,8 +37,6 @@ const THEME_LABELS: Record<ThemeMode, string> = {
 export default function Sidebar({
   active,
   onNavigate,
-  mode,
-  onSetMode,
   themeMode,
   onThemeChange,
   onAbout,
@@ -54,39 +52,6 @@ export default function Sidebar({
       <div className="sidebar__brand">
         Второе перо
         {versionLabel ? <small>{versionLabel}</small> : null}
-      </div>
-
-      {/* WP13: переключатель «Режим» в верхней части боковой панели (ТЗ 3.1, 7.2). */}
-      <div className="sidebar__modes">
-        <div className="sidebar__modes-label" id="sidebar-modes-label">
-          Режим
-        </div>
-        <div className="sidebar__modes-btns" role="group" aria-labelledby="sidebar-modes-label">
-          <button
-            type="button"
-            className={`nav-item${mode === 'text' ? ' nav-item--active' : ''}`}
-            aria-pressed={mode === 'text'}
-            onClick={() => onSetMode('text')}
-          >
-            Текст
-          </button>
-          <button
-            type="button"
-            className={`nav-item${mode === 'covers' ? ' nav-item--active' : ''}`}
-            aria-pressed={mode === 'covers'}
-            onClick={() => onSetMode('covers')}
-          >
-            Обложки
-          </button>
-          <button
-            type="button"
-            className={`nav-item${mode === 'audio' ? ' nav-item--active' : ''}`}
-            aria-pressed={mode === 'audio'}
-            onClick={() => onSetMode('audio')}
-          >
-            Аудио
-          </button>
-        </div>
       </div>
 
       <nav className="sidebar__nav">

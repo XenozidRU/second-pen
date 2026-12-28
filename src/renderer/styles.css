@@ -136,35 +136,8 @@ input[type='radio'] {
   color: var(--muted);
 }
 
-/* WP13: переключатель «Режим» в верхней части боковой панели (ТЗ 3.1, 7.2). */
-.sidebar__modes {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 0 4px 10px;
-  margin-bottom: 6px;
-  border-bottom: 1px solid var(--border);
-}
-
-.sidebar__modes-label {
-  padding: 0 10px 2px;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.sidebar__modes-btns {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.sidebar__modes-btns .nav-item {
-  padding: 7px 10px;
-  font-size: 13px;
-}
+/* Фаза 1 «ядро в поток» (решение №34): переключатель «Режим» удалён —
+   стили .sidebar__modes* больше не используются. */
 
 .sidebar__nav {
   display: flex;
@@ -4467,7 +4440,8 @@ code {
 }
 
 /* ============================================================
-   WP17 — вкладка «Озвучка» (мастер подготовки озвучки)
+   WP17 — мастер подготовки озвучки (с Фазы 1 «ядро в поток» —
+   вкладка «Подготовка» экрана «Аудио»)
    ============================================================ */
 
 .narration-tab {

@@ -12,13 +12,14 @@
 //      (как Strata): ключ сохраняется через DPAPI (secrets.json, не в БД и
 //      не в настройках), список моделей и проверка соединения работают;
 //      без ключа эндпоинт отвечает 401;
-//   4) WP13: переключатель «Режим» в боковой панели (Текст/Обложки/Аудио —
-//      с WP18 кнопка «Аудио» активна и открывает экран озвучки), экран «Режим «Обложки»» со встроенной студией, списком
-//      серий и книг; обложка серии применяется и сбрасывается (IPC + UI
-//      библиотеки); обложка книги через студию (setCover/coverInfo/resetCover);
+//   4) Фаза 1 «ядро в поток» (решение №34 от 28.12.2026): единая ось навигации —
+//      «Обложки» и «Аудио» обычные пункты меню сайдбара, переключатель «Режим»
+//      удалён; экран «Обложки» со встроенной студией, списком серий и книг;
+//      обложка серии применяется и сбрасывается (IPC + UI библиотеки);
+//      обложка книги через студию (setCover/coverInfo/resetCover);
 //      хвост WP2: перенос книги между сериями через UI («Перенести в серию…»);
-//   5) WP11: вкладка «Импорт» на вкладках книги, 4 шага; импорт TXT-файла
-//      и разбиение на главы без ИИ (шаги 1 и 3);
+//   5) WP11: вкладка «Импорт» на вкладках книги, 3 шага (решение №31 от
+//      27.12.2026); импорт TXT-файла и разбиение на главы без ИИ (шаги 1 и 3);
 //   6) WP10: кнопка «Синхронизировать по тексту сцены» на вкладке «Текст»
 //      активируется при выбранной сцене;
 //   7) WP12: экран «Арт-студия» (книга, свои описания/по сцене, 3 пропорции,
@@ -246,51 +247,38 @@ async function main() {
   check('WP9: без ключа список моделей не проходит (401)', wp9.noKeyPassed === false);
   if (mockServer) mockServer.close();
 
-  // 4. WP13: переключатель «Режим» и экран «Обложки».
-  const sidebarModes = await evalIn(`(() => {
-    const label = document.querySelector('#sidebar-modes-label');
-    const btns = [...document.querySelectorAll('.sidebar__modes-btns button')].map((b) => ({
-      text: b.textContent.replace('фаза 3', '').trim(), disabled: b.disabled
-    }));
-    return { label: label ? label.textContent.trim() : null, btns };
+  // 4. Фаза 1 (решение №34): единая ось навигации — «Обложки»/«Аудио»
+  //    обычные пункты меню; переключатель «Режим» удалён.
+  const sidebarNav = await evalIn(`(() => {
+    const modes = document.querySelector('.sidebar__modes');
+    const btns = [...document.querySelectorAll('.sidebar__nav .nav-item')].map((b) => b.textContent.trim());
+    return { modesGone: !modes, items: btns };
   })()`);
-  check('WP13/WP18: боковая панель — переключатель «Режим» (Текст/Обложки/Аудио активен)',
-    sidebarModes.label === 'Режим' &&
-    sidebarModes.btns.some((b) => b.text === 'Текст') &&
-    sidebarModes.btns.some((b) => b.text === 'Обложки') &&
-    sidebarModes.btns.some((b) => b.text === 'Аудио' && b.disabled === false),
-    JSON.stringify(sidebarModes));
+  check('Фаза 1: боковая панель — единая ось навигации (пункты «Обложки» и «Аудио», «Режим» удалён)',
+    sidebarNav.modesGone && sidebarNav.items.includes('Обложки') && sidebarNav.items.includes('Аудио'),
+    JSON.stringify(sidebarNav));
 
-  const clickedCovers = await evalIn(`(() => {
-    const b = [...document.querySelectorAll('.sidebar__modes-btns button')]
-      .find((x) => x.textContent.trim() === 'Обложки');
-    if (b) { b.click(); return true; }
-    return false;
-  })()`);
-  check('WP13: клик по режиму «Обложки»', clickedCovers === true);
-  const coversLoaded = await waitText('Режим «Обложки»');
+  const clickedCovers = await clickNav('Обложки');
+  check('Фаза 1: клик по пункту «Обложки»', clickedCovers === true);
+  const coversLoaded = await waitText('Как это работает');
   const coversUi = await evalIn(`(() => {
     const t = document.body.innerText;
+    const h1 = document.querySelector('.screen h1');
     return {
-      h1: !!document.querySelector('.screen h1') && document.querySelector('.screen h1').textContent.includes('Обложки'),
+      h1: !!h1 && h1.textContent.trim() === 'Обложки',
       newSeries: t.includes('Новая серия'),
       newBook: t.includes('Новая книга'),
       studio: t.includes('Сгенерировать') && t.includes('Описание изображения')
     };
   })()`);
-  check('WP13: экран «Режим «Обложки»» — заголовок, «Новая серия»/«Новая книга», встроенная студия',
+  check('Фаза 1: экран «Обложки» — заголовок, «Новая серия»/«Новая книга», встроенная студия',
     coversLoaded && coversUi.h1 && coversUi.newSeries && coversUi.newBook && coversUi.studio,
     `loaded=${coversLoaded} ${JSON.stringify(coversUi)}`);
 
-  // Возврат в режим «Текст».
-  await evalIn(`(() => {
-    const b = [...document.querySelectorAll('.sidebar__modes-btns button')]
-      .find((x) => x.textContent.trim() === 'Текст');
-    if (b) b.click();
-  })()`);
-  await sleep(300);
-  check('WP13: возврат в режим «Текст» (навигация видна)',
+  // Возврат в «Библиотеку» (обычная навигация).
+  check('Фаза 1: возврат в «Библиотеку» (навигация видна)',
     (await clickNav('Библиотека')) === true);
+  await sleep(300);
 
   // 5. Обложки серий и книги через IPC + UI библиотеки.
   const db = require('../src/main/db');
@@ -440,12 +428,11 @@ async function main() {
     return {
       s1: t.includes('Шаг 1. Импортируйте текст книги'),
       s2: t.includes('Шаг 2. Проанализируйте книгу'),
-      s3: t.includes('Шаг 3. Разбейте текст на главы'),
-      s4: t.includes('Шаг 4. Разбейте главы на сцены')
+      s3: t.includes('Шаг 3. Разбейте текст на главы и сцены')
     };
   })()`);
-  check('WP11: вкладка «Импорт» — 4 шага отрисованы',
-    importUi.s1 && importUi.s2 && importUi.s3 && importUi.s4, JSON.stringify(importUi));
+  check('WP11: вкладка «Импорт» — 3 шага отрисованы (решение №31 от 27.12.2026)',
+    importUi.s1 && importUi.s2 && importUi.s3, JSON.stringify(importUi));
 
   const importTxt = path.join(tmpDir, 'import-m2.txt');
   fs.writeFileSync(importTxt, IMPORT_TEXT, 'utf8');

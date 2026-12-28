@@ -480,7 +480,7 @@ function startGeneration(bookId, chapterId) {
   }
   const segments = audio.listSegments({ bookId: bid, chapterId: ch.id });
   if (!segments.length) {
-    throw new Error('Глава не разбита на сегменты — сначала выполните нарезку на вкладке «Озвучка» книги');
+    throw new Error('Глава не разбита на сегменты — сначала выполните нарезку во вкладке «Подготовка» экрана «Аудио»');
   }
   const requestId = nextRequestId();
   const controller = new AbortController();

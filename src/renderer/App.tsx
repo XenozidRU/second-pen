@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import Sidebar, { type ScreenId, type ThemeMode, type WorkMode } from './components/Sidebar';
+import Sidebar, { type ScreenId, type ThemeMode } from './components/Sidebar';
 import AboutDialog from './components/AboutDialog';
 import LibraryScreen from './screens/LibraryScreen';
 import ProjectScreen from './screens/ProjectScreen';
@@ -26,8 +26,6 @@ export default function App() {
   const [activeBook, setActiveBook] = useState<BookView | null>(null);
   // WP3: сцена, на которую открыт редактор (null — последняя по времени).
   const [editorSceneId, setEditorSceneId] = useState<number | null>(null);
-  // WP13 (план фаза 2 §3, решение О5): экран, на который возвращает режим «Текст».
-  const [lastTextScreen, setLastTextScreen] = useState<ScreenId>('library');
   // Отладка №5: стартовая вкладка «Проекта» (null — «Структура»). Используется,
   // когда книгу открывают из меню «Импорт…» в библиотеке.
   const [projectTab, setProjectTab] = useState<'structure' | 'import' | null>(null);
@@ -56,18 +54,8 @@ export default function App() {
     };
   }, []);
 
-  // WP13: рабочий режим производен от экрана; «Обложки» — отдельный экран.
-  // WP18: «Аудио» — аналогично (экран озвучки, ТЗ 5.3/7.2).
-  const mode: WorkMode = screen === 'covers' ? 'covers' : screen === 'audio' ? 'audio' : 'text';
-
-  const setMode = (m: WorkMode) => {
-    if (m === 'covers' || m === 'audio') {
-      if (screen !== m) setLastTextScreen(screen);
-      setScreen(m);
-    } else if (screen === 'covers' || screen === 'audio') {
-      setScreen(lastTextScreen);
-    }
-  };
+  // Фаза 1 «ядро в поток» (решение №34 от 28.12.2026): переключатель «Режим»
+  // удалён — «Обложки» и «Аудио» обычные экраны-пункты навигации (единая ось).
 
   // Открыть книгу из библиотеки → рабочая область «Проект».
   const openBook = (book: BookView, initialTab?: 'import') => {
@@ -179,8 +167,6 @@ export default function App() {
       <Sidebar
         active={screen}
         onNavigate={navigate}
-        mode={mode}
-        onSetMode={setMode}
         themeMode={themeMode}
         onThemeChange={setThemeMode}
         onAbout={() => setAboutOpen(true)}
@@ -198,6 +184,7 @@ export default function App() {
             initialTab={projectTab ?? undefined}
             onBack={() => setScreen('library')}
             onOpenScene={(sceneId) => openEditor(sceneId)}
+            onOpenAudio={() => setScreen('audio')}
           />
         )}
         {screen === 'models' && <ModelsScreen />}

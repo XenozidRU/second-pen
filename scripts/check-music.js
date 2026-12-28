@@ -107,8 +107,9 @@ async function main() {
 
   const evalIn = (code) => win.webContents.executeJavaScript(code);
 
+  // Фаза 1 (решение №34): «Аудио» — обычный пункт навигации сайдбара.
   const clickMode = (label) => evalIn(`(() => {
-    const btns = [...document.querySelectorAll('.sidebar__modes-btns .nav-item')];
+    const btns = [...document.querySelectorAll('.sidebar__nav .nav-item')];
     const b = btns.find((x) => x.textContent.trim() === ${JSON.stringify(label)});
     if (b && !b.disabled) { b.click(); return true; }
     return false;
@@ -163,7 +164,7 @@ async function main() {
   check('подготовка: книга/глава/2 сегмента/голос/настройки TTS/голос повествования',
     setup.bookId && setup.chapterId && setup.voiceId, JSON.stringify(setup));
 
-  // 4. Режим «Аудио»: экран с вкладками.
+  // 4. Экран «Аудио»: экран с вкладками.
   const modeClicked = await clickMode('Аудио');
   await sleep(700);
   const audioScreen = await evalIn(`(() => {
@@ -171,8 +172,8 @@ async function main() {
     const tabs = [...document.querySelectorAll('.project-tabs button')].map((b) => b.textContent.trim());
     return { h1: !!h1 && h1.textContent.trim() === 'Аудио', tabs };
   })()`);
-  check('режим «Аудио»: экран открыт, вкладки Озвучка/Голоса/Музыка',
-    modeClicked && audioScreen.h1 && ['Озвучка', 'Голоса', 'Музыка'].every((x) => audioScreen.tabs.includes(x)),
+  check('экран «Аудио»: открыт, вкладки Озвучка/Подготовка/Голоса/Музыка',
+    modeClicked && audioScreen.h1 && ['Озвучка', 'Подготовка', 'Голоса', 'Музыка'].every((x) => audioScreen.tabs.includes(x)),
     JSON.stringify(audioScreen));
 
   // 5. Вкладка «Музыка» — полноценная (WP19), пустое состояние.

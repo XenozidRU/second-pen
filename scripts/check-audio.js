@@ -1,18 +1,19 @@
 'use strict';
 // ============================================================================
-// Сквозная самопроверка WP18 (фаза 3): экран «Аудио», режим «Аудио», озвучка,
-// монтаж и экспорт. Запускает приложение с ВРЕМЕННОЙ библиотекой (userData
-// переопределён до готовности приложения), проверяет:
+// Сквозная самопроверка WP18 (фаза 3): экран «Аудио», озвучка, монтаж и экспорт.
+// Запускает приложение с ВРЕМЕННОЙ библиотекой (userData переопределён до
+// готовности приложения), проверяет:
 //   1) рендерер смонтирован без ошибок;
 //   2) preload-белый список видит namespace voicegen (12 методов + 3 события);
-//   3) боковая панель: кнопка «Аудио» активна, переход открывает экран «Аудио»
-//      с вкладками «Озвучка»/«Голоса»/«Музыка»; вкладка «Музыка» — полноценная
-//      (WP19; подробная проверка — scripts/check-music.js); вкладка «Голоса» —
-//      панель голосов книги;
+//   3) боковая панель: пункт «Аудио» — обычный пункт навигации (Фаза 1
+//      «ядро в поток», решение №34: переключатель «Режим» удалён), переход
+//      открывает экран «Аудио» с вкладками «Озвучка»/«Подготовка»/«Голоса»/
+//      «Музыка»; вкладка «Музыка» — полноценная (WP19; подробная проверка —
+//      scripts/check-music.js); вкладка «Голоса» — панель голосов книги;
 //   4) end-to-end озвучки через мок TTS-сервера (как Strata, ключ обязателен):
 //      книга → главы → сегменты → голос повествования → генерация (события
 //      прогресса приходят в рендерер) → монтаж → экспорт WAV и MP3 на диск;
-//   5) после перезахода в режим «Аудио» список глав показывает кнопки «Озвучить»
+//   5) после перезахода на экран «Аудио» список глав показывает кнопки «Озвучить»
 //      и «Сегменты и монтаж», карточка показывает выбранную модель озвучки.
 // Запуск: npm run check-audio — требуется предварительный npm run build
 // (окно грузит dist/renderer/index.html). Временная БД удаляется после проверки.
@@ -123,8 +124,9 @@ async function main() {
     return false;
   };
 
+  // Фаза 1 (решение №34): «Аудио» — обычный пункт навигации сайдбара.
   const clickMode = (label) => evalIn(`(() => {
-    const btns = [...document.querySelectorAll('.sidebar__modes-btns .nav-item')];
+    const btns = [...document.querySelectorAll('.sidebar__nav .nav-item')];
     const b = btns.find((x) => x.textContent.trim() === ${JSON.stringify(label)});
     if (b && !b.disabled) { b.click(); return true; }
     return false;
@@ -162,14 +164,15 @@ async function main() {
     JSON.stringify(voicegenApi)
   );
 
-  // 3. Режим «Аудио»: кнопка активна.
+  // 3. Фаза 1 (решение №34): «Аудио» — обычный пункт навигации; «Режима» нет.
   const audioBtn = await evalIn(`(() => {
-    const btns = [...document.querySelectorAll('.sidebar__modes-btns .nav-item')];
+    const modes = document.querySelector('.sidebar__modes');
+    const btns = [...document.querySelectorAll('.sidebar__nav .nav-item')];
     const b = btns.find((x) => x.textContent.trim() === 'Аудио');
-    return b ? { exists: true, disabled: b.disabled } : { exists: false };
+    return b ? { exists: true, disabled: b.disabled, modesGone: !modes } : { exists: false, modesGone: !modes };
   })()`);
-  check('боковая панель: кнопка «Аудио» существует и активна',
-    audioBtn.exists && audioBtn.disabled === false, JSON.stringify(audioBtn));
+  check('боковая панель: пункт «Аудио» существует и активен, переключатель «Режим» удалён',
+    audioBtn.exists && audioBtn.disabled === false && audioBtn.modesGone, JSON.stringify(audioBtn));
 
   // 4. Mок TTS + подготовка книги/главы/сегментов/голоса через API рендерера.
   const baseUrl = await startMockServer();
@@ -200,26 +203,26 @@ async function main() {
     setup.state && setup.state.ttsModel === 'mock-tts-model' && setup.state.narratorVoiceId === setup.voiceId,
     JSON.stringify({ state: setup.state }));
 
-  // 5. Переход в режим «Аудио»: экран с вкладками (книга уже создана).
+  // 5. Переход на экран «Аудио»: экран с вкладками (книга уже создана).
   const modeClicked = await clickMode('Аудио');
   await sleep(700);
   const audioScreen = await evalIn(`(() => {
     const t = document.body.innerText;
     const h1 = document.querySelector('.screen h1');
     const tabs = [...document.querySelectorAll('.project-tabs button')].map((b) => b.textContent.trim());
-    const pressed = [...document.querySelectorAll('.sidebar__modes-btns .nav-item')]
-      .find((b) => b.getAttribute('aria-pressed') === 'true');
+    const activeNav = [...document.querySelectorAll('.sidebar__nav .nav-item')]
+      .find((b) => b.classList.contains('nav-item--active'));
     return {
       h1: !!h1 && h1.textContent.trim() === 'Аудио',
       tabs,
-      pressedMode: pressed ? pressed.textContent.trim() : null,
+      pressedMode: activeNav ? activeNav.textContent.trim() : null,
       bookField: t.includes('Книга'),
       narratorField: t.includes('Голос повествования')
     };
   })()`);
-  check('режим «Аудио»: экран открыт, вкладка активна, вкладки Озвучка/Голоса/Музыка',
+  check('экран «Аудио»: открыт, пункт навигации активен, вкладки Озвучка/Подготовка/Голоса/Музыка',
     modeClicked && audioScreen.h1 && audioScreen.pressedMode === 'Аудио' &&
-    ['Озвучка', 'Голоса', 'Музыка'].every((x) => audioScreen.tabs.includes(x)) &&
+    ['Озвучка', 'Подготовка', 'Голоса', 'Музыка'].every((x) => audioScreen.tabs.includes(x)) &&
     audioScreen.bookField && audioScreen.narratorField,
     JSON.stringify(audioScreen));
 
@@ -234,6 +237,23 @@ async function main() {
   })()`);
   check('вкладка «Музыка»: полноценная вкладка WP19 (не заглушка)',
     musicTab && musicUi.heading && musicUi.note && musicUi.loadBtn, JSON.stringify(musicUi));
+
+  // 6а. Фаза 1 «ядро в поток» (решение №34): вкладка «Подготовка» — мастер
+  //     подготовки озвучки (WP17), переехавший с вкладки «Озвучка» «Проекта».
+  const prepTab = await clickProjectTab('Подготовка');
+  await sleep(500);
+  const prepUi = await evalIn(`(() => {
+    const t = document.body.innerText;
+    return {
+      step1: t.includes('Шаг 1. Персонажи для озвучки'),
+      step2: t.includes('Шаг 2. Нарезка глав на сегменты'),
+      step3: t.includes('Шаг 3. Группировка под лимиты TTS')
+    };
+  })()`);
+  check('вкладка «Подготовка»: мастер подготовки озвучки (3 шага) отрисован',
+    prepTab && prepUi.step1 && prepUi.step2 && prepUi.step3, JSON.stringify(prepUi));
+  await clickProjectTab('Озвучка');
+  await sleep(300);
   await clickProjectTab('Озвучка');
   await sleep(300);
 
@@ -318,8 +338,8 @@ async function main() {
   check('экспорт MP3: файл сохранён, sync-кадры lamejs', !exportRes.error && mp3Ok,
     exportRes.error || `bytes=${mp3Buf ? mp3Buf.length : 0}`);
 
-  // 9. Возврат в режим «Аудио» после перезахода: список глав и модель.
-  await clickMode('Текст');
+  // 9. Возврат на экран «Аудио» после перезахода: список глав и модель.
+  await clickMode('Библиотека');
   await sleep(400);
   await clickMode('Аудио');
   await sleep(900);
@@ -333,7 +353,7 @@ async function main() {
       narrator: t.includes('Тест-голос')
     };
   })()`);
-  check('режим «Аудио» (перезаход): глава, кнопки «Озвучить»/«Сегменты и монтаж», модель, голос',
+  check('экран «Аудио» (перезаход): глава, кнопки «Озвучить»/«Сегменты и монтаж», модель, голос',
     reentry.chapter && reentry.voiceBtn && reentry.editorBtn && reentry.model && reentry.narrator,
     JSON.stringify(reentry));
 

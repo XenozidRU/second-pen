@@ -34,7 +34,6 @@ import CopyToBookDialog from '../CopyToBookDialog';
 import RowMenu from '../RowMenu';
 import { ConfirmDialog } from '../structure/StructureDialogs';
 import RelationMap, { type RelationMapMode } from './RelationMap';
-import VoicesPanel from './VoicesPanel';
 import { RELATION_PALETTE, relationColor } from './relationColors';
 
 // Вкладка «Персонажи» (WP4, ТЗ 5.1.4): счётчик, список с выбором, карточка
@@ -43,9 +42,16 @@ import { RELATION_PALETTE, relationColor } from './relationColors';
 // и «Связи» (двусторонний граф отношений: одна строка на ребро, цвет из
 // палитры, создание/удаление отражается у обоих персонажей) и дашборд
 // «Карта связей» (React Flow).
+// Фаза 1 «ядро в поток» (решение №34, дедупликация входов): панель «Голоса
+// озвучки» (VoicesPanel) отсюда убрана — управление голосами живёт только на
+// экране «Аудио» (вкладка «Голоса»); в тулбаре оставлена ссылка
+// «Настроить голос → Аудио». В карточке персонажа селект «Голос озвучки»
+// сохранён (индивидуальное назначение голоса персонажу).
 
 interface CharactersTabProps {
   book: BookView;
+  /** Фаза 1: переход на экран «Аудио» (ссылка «Настроить голос → Аудио»). */
+  onOpenAudio?: () => void;
 }
 
 type ConfirmState =
@@ -54,7 +60,7 @@ type ConfirmState =
   | { kind: 'relationship'; relationship: CharacterRelationshipView }
   | null;
 
-export default function CharactersTab({ book }: CharactersTabProps) {
+export default function CharactersTab({ book, onOpenAudio }: CharactersTabProps) {
   const [characters, setCharacters] = useState<CharacterView[]>([]);
   const [relationships, setRelationships] = useState<RelationshipView[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -72,9 +78,9 @@ export default function CharactersTab({ book }: CharactersTabProps) {
   const [mapMode, setMapMode] = useState<RelationMapMode>('roles');
   const [relDialogOpen, setRelDialogOpen] = useState(false);
   const [confirm, setConfirm] = useState<ConfirmState>(null);
-  // WP16: голоса озвучки (панель + селект в карточке персонажа).
+  // WP16: голоса озвучки (список для селекта в карточке персонажа).
+  // Фаза 1: панель VoicesPanel отсюда убрана — голоса только на экране «Аудио».
   const [voices, setVoices] = useState<VoiceView[]>([]);
-  const [voicesOpen, setVoicesOpen] = useState(false);
   // '[v10] Копирование карточек (решение №30)': выбор книги при копировании из цикла.
   const [copyBookOpen, setCopyBookOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -426,15 +432,18 @@ export default function CharactersTab({ book }: CharactersTabProps) {
         >
           {mapOpen ? 'Скрыть карту связей' : 'Карта связей'}
         </button>
-        <button
-          type="button"
-          className="btn"
-          disabled={busy}
-          title="Голоса озвучки: голоса книги и общие голоса, назначение персонажам"
-          onClick={() => setVoicesOpen((v) => !v)}
-        >
-          {voicesOpen ? 'Скрыть голоса' : 'Голоса озвучки'}
-        </button>
+        {/* Фаза 1: дедупликация входов — управление голосами только на экране
+            «Аудио» (вкладка «Голоса»); здесь — ссылка-навигация. */}
+        {onOpenAudio && (
+          <button
+            type="button"
+            className="btn btn--ghost"
+            title="Управление голосами озвучки — на экране «Аудио» (вкладка «Голоса»)"
+            onClick={onOpenAudio}
+          >
+            Настроить голос → Аудио
+          </button>
+        )}
         <button type="button" className="btn btn--accent" disabled={busy} onClick={addCharacter}>
           + Добавить нового персонажа
         </button>
@@ -481,8 +490,7 @@ export default function CharactersTab({ book }: CharactersTabProps) {
         </div>
       )}
 
-      {/* Панель «Голоса озвучки» (WP16): голоса книги и глобальные */}
-      {voicesOpen && <VoicesPanel book={book} onChanged={() => void reloadBook()} />}
+      {/* Фаза 1: панель «Голоса озвучки» убрана — голоса только на экране «Аудио». */}
 
       {characters.length === 0 ? (
         <div className="card tree-empty">
@@ -636,7 +644,8 @@ export default function CharactersTab({ book }: CharactersTabProps) {
                         ))}
                     </select>
                     <span className="field__hint">
-                      Голос для озвучки реплик персонажа; его описание уходит в TTS-модель.
+                      Голос для озвучки реплик персонажа; его описание уходит в TTS-модель. Библиотека
+                      голосов — на экране «Аудио» (вкладка «Голоса»).
                     </span>
                   </label>
 

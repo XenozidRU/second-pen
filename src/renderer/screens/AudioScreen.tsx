@@ -14,11 +14,16 @@ import type {
 import Dialog from '../components/Dialog';
 import { ConfirmDialog, dialogError } from '../components/structure/StructureDialogs';
 import VoicesPanel from '../components/characters/VoicesPanel';
+import NarrationTab from '../components/narration/NarrationTab';
 
 // Экран «Аудио» (WP18/WP19, план фазы 3 §3; ТЗ 5.3): озвучка глав (генерация WAV по
 // сегментам с кэшем), монтаж главы в мастер (сведение музыки — WP19), прослушивание,
 // экспорт MP3/WAV, голоса книги, корзина сегментов, музыкальные дорожки книги.
-// Вкладки: Озвучка / Голоса / Музыка.
+// Вкладки: Озвучка / Подготовка / Голоса / Музыка.
+// Фаза 1 «ядро в поток» (решения №32–№35 от 28.12.2026): вкладка «Подготовка» —
+// мастер подготовки озвучки (WP17, ранее был вкладкой «Озвучка» в «Проекте»):
+// выбор персонажей, ИИ-нарезка главы на сегменты и группировка под лимиты TTS.
+// Работа с озвучкой — только на этом экране.
 // Прогресс генерации — события voicegen:progress|done|error (фильтр по bookId).
 
 interface AudioScreenProps {
@@ -28,10 +33,11 @@ interface AudioScreenProps {
   onOpenModels: () => void;
 }
 
-type TabId = 'voice' | 'voices' | 'music';
+type TabId = 'voice' | 'prep' | 'voices' | 'music';
 
 const TABS: { id: TabId; label: string }[] = [
   { id: 'voice', label: 'Озвучка' },
+  { id: 'prep', label: 'Подготовка' },
   { id: 'voices', label: 'Голоса' },
   { id: 'music', label: 'Музыка' }
 ];
@@ -674,7 +680,7 @@ function ChapterEditorDialog({
 
           {segments.length === 0 ? (
             <p className="placeholder-note">
-              Глава не разбита на сегменты. Сделайте нарезку в «Проект → Озвучка» (шаг 2), затем вернитесь сюда.
+              Глава не разбита на сегменты. Сделайте нарезку во вкладке «Подготовка» (шаг 2), затем вернитесь сюда.
             </p>
           ) : (
             <ul className="list">
@@ -1062,6 +1068,8 @@ export default function AudioScreen({ initialBookId, onOpenModels }: AudioScreen
 
       {tab === 'music' && <MusicTab bookId={bookId} chapters={state?.chapters ?? []} />}
       {tab === 'voices' && book && <VoicesPanel book={book} onChanged={() => void reloadVoices()} />}
+      {/* Фаза 1: мастер подготовки озвучки (WP17) — с вкладки «Проекта» переехал сюда. */}
+      {tab === 'prep' && book && <NarrationTab book={book} />}
 
       {tab === 'voice' && (
         <>
@@ -1141,8 +1149,8 @@ export default function AudioScreen({ initialBookId, onOpenModels }: AudioScreen
               <p className="placeholder-note">Загрузка…</p>
             ) : state.chapters.length === 0 ? (
               <p className="placeholder-note">
-                У книги нет глав. Добавьте структуру в «Проект», затем разбейте главу на сегменты во вкладке
-                «Озвучка» проекта.
+                У книги нет глав. Добавьте структуру в «Проект», затем разбейте главу на сегменты во
+                вкладке «Подготовка» этого экрана.
               </p>
             ) : (
               <ul className="list">
@@ -1187,7 +1195,7 @@ export default function AudioScreen({ initialBookId, onOpenModels }: AudioScreen
                       </div>
                       {ch.total === 0 && (
                         <p className="placeholder-note">
-                          Нет сегментов — нарезайте в «Проект → Озвучка» (шаг 2).
+                          Нет сегментов — нарезайте во вкладке «Подготовка» (шаг 2).
                         </p>
                       )}
                     </li>

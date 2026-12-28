@@ -38,6 +38,7 @@
     "check-wp4": "electron scripts/check-wp4.js",
     "check-wp5": "electron scripts/check-wp5.js",
     "check-wp8": "electron scripts/check-wp8.js",
+    "check-phase1": "electron scripts/check-phase1.js",
     "check-phase2": "electron scripts/check-phase2.js",
     "check-audio": "electron scripts/check-audio.js",
     "check-music": "electron scripts/check-music.js",

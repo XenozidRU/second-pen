@@ -9,7 +9,6 @@ import ChatPanel from '../components/chat/ChatPanel';
 import TextTab from '../components/text/TextTab';
 import StylesTab from '../components/styles/StylesTab';
 import ImportTab from '../components/import/ImportTab';
-import NarrationTab from '../components/narration/NarrationTab';
 import ExportDialog from '../components/ExportDialog';
 import { ConfirmDialog, dialogError } from '../components/structure/StructureDialogs';
 
@@ -20,10 +19,13 @@ import { ConfirmDialog, dialogError } from '../components/structure/StructureDia
 // в верхнем панели.
 // WP6: вкладка «Текст» — генерация сцены (ТЗ 5.1.6) и вкладка «Стили» —
 // библиотека стилей + анализ стиля (ТЗ 5.1.7).
-// WP11: вкладка «Импорт» — мастер импорта книги (ТЗ 5.2, 7.3): четыре
-// последовательных шага, журнал и предпросмотр с подтверждением автора.
-// WP17: вкладка «Озвучка» — мастер подготовки озвучки (план фазы 3): выбор
-// персонажей, ИИ-нарезка главы на сегменты и группировка под лимиты TTS.
+// WP11: вкладка «Импорт» — мастер импорта книги (ТЗ 5.2, 7.3): три
+// последовательных шага (решение №31 от 27.12.2026), журнал и предпросмотр
+// с подтверждением автора.
+// Фаза 1 «ядро в поток» (решения №32–№35 от 28.12.2026): вкладка «Озвучка»
+// убрана — работа с озвучкой только на экране «Аудио» (мастер подготовки
+// переехал туда, вкладка «Подготовка»); кнопка «Импорт» в топбаре убрана как
+// дубль вкладки «Импорт» (канонический вход — меню книги в «Библиотеке»).
 
 type ProjectTab =
   | 'structure'
@@ -32,8 +34,7 @@ type ProjectTab =
   | 'characters'
   | 'text'
   | 'styles'
-  | 'import'
-  | 'narration';
+  | 'import';
 
 const TABS: { id: ProjectTab; label: string }[] = [
   { id: 'structure', label: 'Структура' },
@@ -42,8 +43,7 @@ const TABS: { id: ProjectTab; label: string }[] = [
   { id: 'characters', label: 'Персонажи и связи' },
   { id: 'text', label: 'Текст' },
   { id: 'styles', label: 'Стили' },
-  { id: 'import', label: 'Импорт' },
-  { id: 'narration', label: 'Озвучка' }
+  { id: 'import', label: 'Импорт' }
 ];
 
 interface ProjectScreenProps {
@@ -53,9 +53,11 @@ interface ProjectScreenProps {
   onOpenScene: (sceneId: number) => void;
   /** Отладка №5: стартовая вкладка (из меню «Импорт…» в библиотеке). */
   initialTab?: ProjectTab;
+  /** Фаза 1: ссылка «настроить голос → Аудио» с вкладки «Персонажи и связи». */
+  onOpenAudio?: () => void;
 }
 
-export default function ProjectScreen({ book, onBack, onOpenScene, initialTab }: ProjectScreenProps) {
+export default function ProjectScreen({ book, onBack, onOpenScene, initialTab, onOpenAudio }: ProjectScreenProps) {
   const [tab, setTab] = useState<ProjectTab>(initialTab ?? 'structure');
   const [chatOpen, setChatOpen] = useState(true);
   // WP8 (ТЗ 5.1.12): экспорт книги и создание копии.
@@ -114,19 +116,8 @@ export default function ProjectScreen({ book, onBack, onOpenScene, initialTab }:
           {book.title}
         </h1>
         {book.series_name && <span className="badge">Серия: {book.series_name}</span>}
-        {/* Отладка №5: кнопка «Импорт» в верхней панели — открывает мастер импорта. */}
-        <button
-          type="button"
-          className="btn btn--small btn--ghost"
-          title="Импорт книги из файла: текст → анализ → главы → сцены"
-          onClick={() => {
-            setNotice(null);
-            setActionError(null);
-            setTab('import');
-          }}
-        >
-          Импорт
-        </button>
+        {/* Фаза 1: кнопка «Импорт» убрана как дубль вкладки «Импорт» (канонический
+            вход — меню книги в «Библиотеке» + вкладка «Импорт» здесь). */}
         <button
           type="button"
           className="btn btn--small btn--ghost"
@@ -188,11 +179,10 @@ export default function ProjectScreen({ book, onBack, onOpenScene, initialTab }:
           {tab === 'structure' && <StructureTab book={book} onOpenScene={onOpenScene} />}
           {tab === 'concept' && <ConceptTab book={book} />}
           {tab === 'world' && <WorldTab book={book} />}
-          {tab === 'characters' && <CharactersTab book={book} />}
+          {tab === 'characters' && <CharactersTab book={book} onOpenAudio={onOpenAudio} />}
           {tab === 'text' && <TextTab book={book} onOpenScene={onOpenScene} />}
           {tab === 'styles' && <StylesTab book={book} />}
           {tab === 'import' && <ImportTab book={book} />}
-          {tab === 'narration' && <NarrationTab book={book} />}
         </div>
 
         {chatOpen && <ChatPanel book={book} onOpenScene={onOpenScene} />}
