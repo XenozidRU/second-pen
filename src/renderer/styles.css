@@ -4741,3 +4741,270 @@ code {
   color: var(--accent-text);
   border-color: var(--accent);
 }
+
+/* ============================================================
+   Фаза 3 «ядро в поток» (план §4, фаза 3; R2/R6 анализа UI/UX):
+   единая область «Планирование» — шапка с единым контролом
+   «Книга/Серия», левая панель-дерево, кросс-ссылки и подсветка
+   фокуса. Контраст — WCAG AA (ТЗ 7.1): текст на акценте —
+   --accent-text (урок Фазы 2: --accent в тёмной теме даёт 3.25:1).
+   ============================================================ */
+
+.planning-area {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+/* --- Шапка единой области --- */
+
+.planning-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.planning-head__title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.planning-head__hint {
+  flex: 1;
+  min-width: 220px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* --- Единый контрол «Книга/Серия» (M8/R6) --- */
+
+.planning-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.planning-scope__label {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.planning-scope__group {
+  display: inline-flex;
+  gap: 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 3px;
+}
+
+.planning-scope__btn {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.planning-scope__btn:hover {
+  color: var(--text);
+}
+
+.planning-scope__btn--active {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+/* --- Тело области: дерево + разделы --- */
+
+.planning-body {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.planning-right {
+  flex: 1;
+  min-width: 0;
+}
+
+/* --- Левая панель-дерево (постоянная навигация «сюжет ↔ герои ↔ мир») --- */
+
+.planning-tree {
+  width: 216px;
+  flex: none;
+  max-height: calc(100vh - 230px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+}
+
+.planning-tree__group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.planning-tree__group-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+
+.planning-tree__count {
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.planning-tree__empty {
+  margin: 0;
+  padding: 2px 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-style: italic;
+}
+
+.planning-tree__item {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 8px;
+}
+
+.planning-tree__item:hover {
+  background: var(--surface-2);
+}
+
+.planning-tree__btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.planning-tree__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.planning-tree__badge {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+/* --- Кросс-ссылки (R2): имя персонажа в событии → карточка персонажа --- */
+
+.xref {
+  display: inline;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--accent-text);
+  font: inherit;
+  font-size: inherit;
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.xref:hover {
+  text-decoration-style: solid;
+}
+
+/* --- Блок «Упоминается в событиях» в карточке персонажа --- */
+
+.char-mentions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.char-mentions__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.char-mentions .xref {
+  display: inline-flex;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.char-mentions .xref:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* --- Подсветка фокуса (переход из дерева/кросс-ссылки) --- */
+
+.tree-row--focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.world-element--focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.rel-row--focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+/* '[v9]' Блок событий цикла в области «Серия» — сверху (R6). */
+.structure-series--scoped {
+  border-color: var(--accent);
+}
+
+/* Узкие окна: дерево скрывается, разделы занимают всю ширину. */
+@media (max-width: 1100px) {
+  .planning-tree {
+    display: none;
+  }
+}

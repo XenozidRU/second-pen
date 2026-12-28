@@ -9,11 +9,13 @@ import {
   deleteCharacter,
   deleteCharacterAttribute,
   deleteRelationship,
+  getTree,
   listBookRelationships,
   listCharacterAttributes,
   listCharacterRelationships,
   listCharacters,
   listSeriesCharacters,
+  listSeriesPlotlines,
   listSeriesRelationships,
   listVoices,
   pickCharacterPortrait,
@@ -35,6 +37,7 @@ import RowMenu from '../RowMenu';
 import { ConfirmDialog } from '../structure/StructureDialogs';
 import RelationMap, { type RelationMapMode } from './RelationMap';
 import { RELATION_PALETTE, relationColor } from './relationColors';
+import { findNameMatches, type FocusRef } from '../planning/xref';
 
 // Вкладка «Персонажи» (WP4, ТЗ 5.1.4): счётчик, список с выбором, карточка
 // персонажа (имя, роль в истории, портрет — загрузка файла), подвкладки
@@ -47,11 +50,24 @@ import { RELATION_PALETTE, relationColor } from './relationColors';
 // экране «Аудио» (вкладка «Голоса»); в тулбаре оставлена ссылка
 // «Настроить голос → Аудио». В карточке персонажа селект «Голос озвучки»
 // сохранён (индивидуальное назначение голоса персонажу).
+// Фаза 3 «ядро в поток» (R2/R6): область «Книга/Серия» задаётся единым
+// контролом области «Планирования» (проп scope) — радиогруппа убрана; в
+// карточке — блок «Упоминается в событиях» (кросс-ссылка на «Структуру»);
+// проп focus — выбор персонажа при переходе по ссылке из события;
+// проп onDataChanged — уведомление области об изменениях (обновление дерева).
 
 interface CharactersTabProps {
   book: BookView;
   /** Фаза 1: переход на экран «Аудио» (ссылка «Настроить голос → Аудио»). */
   onOpenAudio?: () => void;
+  /** '[v9]' Единая область просмотра — задаётся контролом «Книга/Серия» области «Планирование». */
+  scope: 'book' | 'series';
+  /** Фаза 3: переход по кросс-ссылке — выбрать персонажа по имени. */
+  focus?: FocusRef | null;
+  /** Фаза 3: данные изменились — дерево-обзор «Планирования» перезагрузится. */
+  onDataChanged?: () => void;
+  /** Фаза 3: открыть событие в «Структуре» (блок «Упоминается в событиях»). */
+  onOpenPlotline?: (plotlineId: number) => void;
 }
 
 type ConfirmState =
@@ -60,7 +76,7 @@ type ConfirmState =
   | { kind: 'relationship'; relationship: CharacterRelationshipView }
   | null;
 
-export default function CharactersTab({ book, onOpenAudio }: CharactersTabProps) {
+export default function CharactersTab({ book, onOpenAudio, scope, focus, onDataChanged, onOpenPlotline }: CharactersTabProps) {
   const [characters, setCharacters] = useState<CharacterView[]>([]);
   const [relationships, setRelationships] = useState<RelationshipView[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -96,10 +112,10 @@ export default function CharactersTab({ book, onOpenAudio }: CharactersTabProps)
   const attrTimers = useRef<Map<number, number>>(new Map());
 
   const bookId = book.id;
-  // '[v9] Серийная база знаний': область просмотра — книга или серия.
-  // Переключатель показывается только если у книги есть серия.
+  // '[v9] Серийная база знаний': область просмотра задаётся сверху (единый
+  // контрол «Книга/Серия» области «Планирование», R6) — Фаза 3.
+  // Переключатель показывался только если у книги есть серия.
   const seriesId = book.series_id ?? null;
-  const [scope, setScope] = useState<'book' | 'series'>('book');
   const selected = useMemo(
     () => characters.find((c) => c.id === selectedId) ?? null,
     [characters, selectedId]
@@ -126,12 +142,46 @@ export default function CharactersTab({ book, onOpenAudio }: CharactersTabProps)
       setRelationships(rels);
       setVoices(voiceList);
       setLoadError(null);
+      onDataChanged?.();
       return chars;
     } catch (e) {
       setLoadError(e instanceof Error ? e.message : String(e));
       return null;
     }
   };
+
+  // Фаза 3 (кросс-ссылки, R2): события текущей области — для блока
+  // «Упоминается в событиях» в карточке персонажа.
+  const [scopePlotlines, setScopePlotlines] = useState<{ id: number; name: string; description: string | null }[]>([]);
+  const reloadScopePlotlines = async () => {
+    try {
+      if (scope === 'series' && seriesId != null) {
+        const pls = await listSeriesPlotlines(seriesId);
+        setScopePlotlines(pls.map((p) => ({ id: p.id, name: p.name, description: p.description })));
+      } else {
+        const tree = await getTree(bookId);
+        setScopePlotlines((tree?.plotlines ?? []).map((p) => ({ id: p.id, name: p.name, description: p.description })));
+      }
+    } catch {
+      // недоступны — блок упоминаний просто не покажется
+      setScopePlotlines([]);
+    }
+  };
+
+  useEffect(() => {
+    void reloadScopePlotlines();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bookId, scope, seriesId]);
+
+  // Упоминания выбранного персонажа в событиях текущей области.
+  const mentions = useMemo(() => {
+    if (!selected) return [];
+    return scopePlotlines.filter(
+      (p) =>
+        findNameMatches(p.name, [selected.name]).length > 0 ||
+        findNameMatches(p.description ?? '', [selected.name]).length > 0
+    );
+  }, [scopePlotlines, selected]);
 
   const reloadCharacterData = async (characterId: number) => {
     try {
@@ -153,7 +203,16 @@ export default function CharactersTab({ book, onOpenAudio }: CharactersTabProps)
     setCharRels([]);
     setMapOpen(false);
     void reloadBook().then((chars) => {
-      if (alive && chars && chars.length > 0) setSelectedId(chars[0].id);
+      if (!alive || !chars || chars.length === 0) return;
+      // Фаза 3: если вкладку открыли по кросс-ссылке/дереву (фокус-запрос) —
+      // выбираем целевого персонажа, а не первого в списке (иначе гонка
+      // Promise/.then перезаписала бы выбор).
+      const f = focusRef.current;
+      const target =
+        f && f.kind === 'character' && f.name
+          ? chars.find((c) => c.name.trim().toLowerCase() === f.name!.trim().toLowerCase())
+          : null;
+      setSelectedId((target ?? chars[0]).id);
     });
     return () => {
       alive = false;
@@ -318,6 +377,29 @@ export default function CharactersTab({ book, onOpenAudio }: CharactersTabProps)
     });
   };
 
+  // Фаза 3 (кросс-ссылки, R2): переход по ссылке из события/дерева — выбрать
+  // персонажа по имени (регистр не важен) и подсветить в списке.
+  // focusRef — зеркало пропса для эффекта загрузки (гонка .then/.then).
+  const focusRef = useRef<FocusRef | null>(null);
+  focusRef.current = focus ?? null;
+  const consumedFocus = useRef(0);
+  useEffect(() => {
+    if (!focus || focus.ts === consumedFocus.current) return;
+    if (focus.kind !== 'character' || !focus.name || characters.length === 0) return;
+    const target = characters.find(
+      (c) => c.name.trim().toLowerCase() === focus.name!.trim().toLowerCase()
+    );
+    if (!target) return;
+    consumedFocus.current = focus.ts;
+    setSelectedId(target.id);
+    setSubtab('attributes');
+    window.setTimeout(() => {
+      document
+        .querySelector(`[data-char-id="${target.id}"]`)
+        ?.scrollIntoView({ block: 'nearest' });
+    }, 60);
+  }, [focus, characters]);
+
   const onAttrBodyChange = (attr: AttributeView, value: string) => {
     setAttributes((list) =>
       list.map((a) => (a.id === attr.id ? { ...a, body: value } : a))
@@ -394,34 +476,8 @@ export default function CharactersTab({ book, onOpenAudio }: CharactersTabProps)
         <h2 className="characters-toolbar__title">
           Персонажи <span className="characters-toolbar__count">{characters.length}</span>
         </h2>
-        {/* '[v9]' Переключатель области: книга / серия (только если есть серия). */}
-        {seriesId != null && (
-          <div className="relmap-card__modes" role="radiogroup" aria-label="Область персонажей">
-            {(
-              [
-                { key: 'book', label: 'Книга' },
-                { key: 'series', label: 'Серия' }
-              ] as { key: 'book' | 'series'; label: string }[]
-            ).map((s) => (
-              <button
-                key={s.key}
-                type="button"
-                role="radio"
-                aria-checked={scope === s.key}
-                className={`relmap-mode${scope === s.key ? ' relmap-mode--active' : ''}`}
-                disabled={busy}
-                title={
-                  s.key === 'series'
-                    ? `Серийные персонажи — общие для всех книг цикла «${book.series_name ?? ''}»`
-                    : 'Персонажи этой книги'
-                }
-                onClick={() => setScope(s.key)}
-              >
-                {s.label}
-              </button>
-            ))}
-          </div>
-        )}
+        {/* Фаза 3 (R6): переключатель области «Книга/Серия» — единый, наверху
+            области «Планирование» (PlanningArea); радиогруппа внутри вкладки убрана. */}
         <span className="characters-toolbar__spacer" />
         <button
           type="button"
@@ -505,6 +561,7 @@ export default function CharactersTab({ book, onOpenAudio }: CharactersTabProps)
               <button
                 key={c.id}
                 type="button"
+                data-char-id={c.id}
                 className={`characters-list__item${c.id === selectedId ? ' characters-list__item--active' : ''}`}
                 onClick={() => setSelectedId(c.id)}
               >
@@ -648,6 +705,28 @@ export default function CharactersTab({ book, onOpenAudio }: CharactersTabProps)
                       голосов — на экране «Аудио» (вкладка «Голоса»).
                     </span>
                   </label>
+
+                  {/* Фаза 3 (кросс-ссылки, R2): имя персонажа в событиях → карточка
+                      события в «Структуре». Блок виден, если персонаж упомянут в
+                      названии или описании событий текущей области. */}
+                  {mentions.length > 0 && onOpenPlotline && (
+                    <div className="char-mentions">
+                      <span className="field__label">Упоминается в событиях</span>
+                      <div className="char-mentions__list">
+                        {mentions.map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            className="xref"
+                            title={`Открыть событие «${m.name}» в разделе «Структура»`}
+                            onClick={() => onOpenPlotline(m.id)}
+                          >
+                            {m.name} →
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   <div className="row row--end">
                     {/* '[v10] Решение №30': копирование карточки между областями. */}

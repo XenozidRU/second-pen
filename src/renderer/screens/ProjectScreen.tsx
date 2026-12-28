@@ -1,15 +1,13 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import * as api from '../api';
 import type { BookView } from '../api';
-import StructureTab from '../components/structure/StructureTab';
 import ConceptTab from '../components/concept/ConceptTab';
-import WorldTab from '../components/world/WorldTab';
-import CharactersTab from '../components/characters/CharactersTab';
 import ChatPanel from '../components/chat/ChatPanel';
 import TextTab from '../components/text/TextTab';
 import StylesTab from '../components/styles/StylesTab';
 import ImportTab from '../components/import/ImportTab';
 import ExportDialog from '../components/ExportDialog';
+import PlanningArea, { type PlanningTab } from '../components/planning/PlanningArea';
 import { ConfirmDialog, dialogError } from '../components/structure/StructureDialogs';
 
 // Рабочая область книги (ТЗ 5.1.2–5.1.8). WP3: вкладка «Структура».
@@ -35,6 +33,10 @@ import { ConfirmDialog, dialogError } from '../components/structure/StructureDia
 // вкладкой этапа «Сборка» — операция жизненного цикла книги, а не творческого
 // потока; канонический вход из «Библиотеки» (меню «Импорт…» пустой книги)
 // открывает проект сразу на этом этапе/вкладке — ТЗ план §3.2).
+// Фаза 3 «ядро в поток» (план §4, фаза 3; R2/R6): этап «Планирование» — единая
+// область PlanningArea: один контрол «Книга/Серия» наверху (вместо радиогрупп в
+// вкладках), левое дерево-обзор (события/персонажи/мир), кросс-ссылки и единое
+// место действий «Скопировать в цикл/книгу» (меню пунктов дерева).
 
 type ProjectTab =
   | 'structure'
@@ -250,37 +252,49 @@ export default function ProjectScreen({ book, onBack, onOpenScene, initialTab, o
             ))}
           </nav>
 
-          <nav className="project-tabs" aria-label={`Разделы этапа «${activeStage.label}»`}>
-            {activeStage.tabs.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                className={`project-tabs__tab${tab === t.id ? ' project-tabs__tab--active' : ''}`}
-                aria-current={tab === t.id ? 'page' : undefined}
-                onClick={() => setTab(t.id)}
-              >
-                {t.label}
-              </button>
-            ))}
-          </nav>
-
-          {tab === 'structure' && <StructureTab book={book} onOpenScene={onOpenScene} />}
-          {tab === 'concept' && <ConceptTab book={book} />}
-          {tab === 'world' && <WorldTab book={book} />}
-          {tab === 'characters' && <CharactersTab book={book} onOpenAudio={onOpenAudio} />}
-          {tab === 'text' && <TextTab book={book} onOpenScene={onOpenScene} />}
-          {tab === 'styles' && <StylesTab book={book} />}
-          {tab === 'import' && <ImportTab book={book} />}
-          {tab === 'assembly' && (
-            <div className="card">
-              <h2>Сборка книги</h2>
-              <p className="placeholder-note">
-                Здесь появится представление «Сборка»: главы, собранные из сцен, индикатор
-                готовности (черновик/готово) и понятный путь к экспорту — Фаза 5 плана
-                «ядро в поток». Экспорт книги уже доступен кнопкой «Экспорт» на верхней
-                панели. Импорт готовой книги — на вкладке «Импорт» этого же этапа.
-              </p>
-            </div>
+          {stage === 'planning' ? (
+            /* Фаза 3 «ядро в поток» (R2/R6): этап «Планирование» — единая область
+               (единый контрол «Книга/Серия», левое дерево-обзор, кросс-ссылки).
+               Полоса вкладок этапа рендерится внутри PlanningArea (те же классы и
+               подписи — структура вкладок не изменилась). */
+            <PlanningArea
+              book={book}
+              tab={tab as PlanningTab}
+              onTabChange={setTab}
+              onOpenScene={onOpenScene}
+              onOpenAudio={onOpenAudio}
+            />
+          ) : (
+            <>
+              <nav className="project-tabs" aria-label={`Разделы этапа «${activeStage.label}»`}>
+                {activeStage.tabs.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className={`project-tabs__tab${tab === t.id ? ' project-tabs__tab--active' : ''}`}
+                    aria-current={tab === t.id ? 'page' : undefined}
+                    onClick={() => setTab(t.id)}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </nav>
+              {tab === 'concept' && <ConceptTab book={book} />}
+              {tab === 'text' && <TextTab book={book} onOpenScene={onOpenScene} />}
+              {tab === 'styles' && <StylesTab book={book} />}
+              {tab === 'import' && <ImportTab book={book} />}
+              {tab === 'assembly' && (
+                <div className="card">
+                  <h2>Сборка книги</h2>
+                  <p className="placeholder-note">
+                    Здесь появится представление «Сборка»: главы, собранные из сцен, индикатор
+                    готовности (черновик/готово) и понятный путь к экспорту — Фаза 5 плана
+                    «ядро в поток». Экспорт книги уже доступен кнопкой «Экспорт» на верхней
+                    панели. Импорт готовой книги — на вкладке «Импорт» этого же этапа.
+                  </p>
+                </div>
+              )}
+            </>
           )}
         </div>
 

@@ -25,21 +25,32 @@ import {
 import CopyToBookDialog from '../CopyToBookDialog';
 import RowMenu from '../RowMenu';
 import { ConfirmDialog, FormDialog } from '../structure/StructureDialogs';
+import type { FocusRef } from '../planning/xref';
 
 // Вкладка «Основы мира» (WP4, ТЗ 5.1.3): категории и элементы мира.
 // Элемент: заголовок с инлайн-переименованием (клик — правка, Esc — отмена),
 // описание, категория (селект, по умолчанию «Нет»), чекбокс «включать в
 // контекст ИИ», изображение (фаза 1 — загрузка файла), drag-сортировка,
 // статус «Черновик»/«Готово», кнопки «Развернуть элемент»/«Удалить элемент».
+// Фаза 3 «ядро в поток» (R6): область «Книга/Серия» задаётся единым контролом
+// области «Планирования» (проп scope) — радиогруппа внутри вкладки убрана;
+// проп focus — подсветка/разворот элемента при переходе из дерева-обзора;
+// проп onDataChanged — уведомление области об изменениях (обновление дерева).
 
 type DragState = { id: number } | null;
 type DropHint = { id: number; position: 'before' | 'after' } | null;
 
 interface WorldTabProps {
   book: BookView;
+  /** '[v9]' Единая область просмотра — задаётся контролом «Книга/Серия» области «Планирование». */
+  scope: 'book' | 'series';
+  /** Фаза 3: переход из дерева-обзора/кросс-ссылки — развернуть и подсветить элемент. */
+  focus?: FocusRef | null;
+  /** Фаза 3: данные изменились — дерево-обзор «Планирования» перезагрузится. */
+  onDataChanged?: () => void;
 }
 
-export default function WorldTab({ book }: WorldTabProps) {
+export default function WorldTab({ book, scope, focus, onDataChanged }: WorldTabProps) {
   const [data, setData] = useState<WorldData | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -67,15 +78,16 @@ export default function WorldTab({ book }: WorldTabProps) {
   const bodyTimers = useRef<Map<number, number>>(new Map());
 
   const bookId = book.id;
-  // '[v9] Серийная база знаний': область просмотра — книга или серия.
+  // '[v9] Серийная база знаний': область просмотра задаётся сверху (единый
+  // контрол «Книга/Серия» области «Планирование», R6) — Фаза 3.
   const seriesId = book.series_id ?? null;
-  const [scope, setScope] = useState<'book' | 'series'>('book');
 
   const reload = async () => {
     try {
       const w = scope === 'series' && seriesId != null ? await getSeriesWorld(seriesId) : await getWorld(bookId);
       setData(w);
       setLoadError(null);
+      onDataChanged?.();
     } catch (e) {
       setLoadError(e instanceof Error ? e.message : String(e));
     }
@@ -125,6 +137,24 @@ export default function WorldTab({ book }: WorldTabProps) {
     if (filterId === 'all') return data.elements;
     return data.elements.filter((e) => e.category_id === filterId);
   }, [data, filterId]);
+
+  // Фаза 3 (кросс-ссылки, R2): переход из дерева-обзора — развернуть элемент,
+  // снять фильтр категории (чтобы элемент был виден) и подсветить его.
+  const consumedFocus = useRef(0);
+  useEffect(() => {
+    if (!focus || focus.ts === consumedFocus.current) return;
+    if (focus.kind !== 'element' || focus.id == null || !data) return;
+    const el = data.elements.find((e) => e.id === focus.id);
+    if (!el) return;
+    consumedFocus.current = focus.ts;
+    setExpanded((prev) => new Set(prev).add(el.id));
+    setFilterId('all');
+    window.setTimeout(() => {
+      document
+        .querySelector(`[data-el-id="${el.id}"]`)
+        ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }, 60);
+  }, [focus, data]);
 
   const toggleExpand = (id: number) => {
     setExpanded((prev) => {
@@ -278,34 +308,8 @@ export default function WorldTab({ book }: WorldTabProps) {
   return (
     <div className="world">
       <div className="world-toolbar">
-        {/* '[v9]' Переключатель области: книга / серия (только если есть серия). */}
-        {seriesId != null && (
-          <div className="relmap-card__modes" role="radiogroup" aria-label="Область мира">
-            {(
-              [
-                { key: 'book', label: 'Книга' },
-                { key: 'series', label: 'Серия' }
-              ] as { key: 'book' | 'series'; label: string }[]
-            ).map((s) => (
-              <button
-                key={s.key}
-                type="button"
-                role="radio"
-                aria-checked={scope === s.key}
-                className={`relmap-mode${scope === s.key ? ' relmap-mode--active' : ''}`}
-                disabled={busy}
-                title={
-                  s.key === 'series'
-                    ? `Мир серии — общий для всех книг цикла «${book.series_name ?? ''}»`
-                    : 'Мир этой книги'
-                }
-                onClick={() => setScope(s.key)}
-              >
-                {s.label}
-              </button>
-            ))}
-          </div>
-        )}
+        {/* Фаза 3 (R6): переключатель области «Книга/Серия» — единый, наверху
+            области «Планирование» (PlanningArea); радиогруппа внутри вкладки убрана. */}
         <button
           type="button"
           className="btn btn--accent"
@@ -395,13 +399,16 @@ export default function WorldTab({ book }: WorldTabProps) {
             const dragClasses = [
               dragging?.id === el.id ? 'world-element--dragging' : '',
               dropHint?.id === el.id && dropHint.position === 'before' ? 'world-element--drop-before' : '',
-              dropHint?.id === el.id && dropHint.position === 'after' ? 'world-element--drop-after' : ''
+              dropHint?.id === el.id && dropHint.position === 'after' ? 'world-element--drop-after' : '',
+              // Фаза 3: подсветка элемента при переходе из дерева-обзора/кросс-ссылки.
+              focus?.kind === 'element' && focus.id === el.id ? 'world-element--focus' : ''
             ]
               .filter(Boolean)
               .join(' ');
             return (
               <article
                 key={el.id}
+                data-el-id={el.id}
                 className={`world-element${isExpanded ? ' world-element--expanded' : ''} ${dragClasses}`}
                 draggable={dndEnabled && editingId !== el.id}
                 onDragStart={(e) => startDrag(e, el.id)}

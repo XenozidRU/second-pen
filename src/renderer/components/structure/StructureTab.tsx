@@ -6,11 +6,18 @@ import { FormDialog, ConfirmDialog } from './StructureDialogs';
 import VersionsDialog from '../VersionsDialog';
 import RowMenu from '../RowMenu';
 import { formatK } from '../../format';
+import { splitTextByNames, type FocusRef } from '../planning/xref';
 
 // Вкладка «Структура истории» (ТЗ 5.1.5, WP3).
 // Дерево: сюжетная линия → акт → глава → сцена + ключевые точки («вехи»)
 // внутри глав. Порядок меняется перетаскиванием (sort_order), вехи можно
 // переносить между главами — вместе с ними меняется сюжетная линия.
+// Фаза 3 «ядро в поток» (R2/R6): единая область «Планирования» — проп scope
+// (единый контрол «Книга/Серия»: имена персонажей для кросс-ссылок и порядок
+// блоков — события цикла сверху в области серии); проп focus — раскрытие/
+// подсветка события при переходе из дерева-обзора; проп onOpenCharacter —
+// кросс-ссылка «имя персонажа в событии → карточка персонажа»;
+// проп onDataChanged — уведомление области об изменениях (обновление дерева).
 
 type DragKind = 'plotline' | 'act' | 'chapter' | 'scene' | 'key_point';
 
@@ -87,9 +94,17 @@ interface StructureTabProps {
   book: BookView;
   /** «Просмотреть текст» — открыть редактор на сцене. */
   onOpenScene: (sceneId: number) => void;
+  /** Фаза 3: единая область просмотра — задаётся контролом «Книга/Серия» области «Планирование». */
+  scope?: 'book' | 'series';
+  /** Фаза 3: переход из дерева-обзора/кросс-ссылки — раскрыть и подсветить событие. */
+  focus?: FocusRef | null;
+  /** Фаза 3: данные изменились — дерево-обзор «Планирования» перезагрузится. */
+  onDataChanged?: () => void;
+  /** Фаза 3: имя персонажа в событии → карточка персонажа (вкладка «Персонажи и связи»). */
+  onOpenCharacter?: (name: string) => void;
 }
 
-export default function StructureTab({ book, onOpenScene }: StructureTabProps) {
+export default function StructureTab({ book, onOpenScene, scope = 'book', focus, onDataChanged, onOpenCharacter }: StructureTabProps) {
   const [tree, setTree] = useState<StructureTree | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -103,6 +118,30 @@ export default function StructureTab({ book, onOpenScene }: StructureTabProps) {
   // '[v10] Копирование карточек (решение №30)': событие цикла → книга.
   const [copySeriesPl, setCopySeriesPl] = useState<SeriesPlotlineView | null>(null);
 
+  // Фаза 3 (кросс-ссылки, R2): имена персонажей текущей области — для ссылок
+  // «имя персонажа в событии → карточка персонажа» в строках событий.
+  const [xrefNames, setXrefNames] = useState<string[]>([]);
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        if (scope === 'series' && seriesId != null) {
+          const chars = await api.listSeriesCharacters(seriesId);
+          if (alive) setXrefNames(chars.map((c) => c.name));
+        } else {
+          const chars = await api.listCharacters(book.id);
+          if (alive) setXrefNames(chars.map((c) => c.name));
+        }
+      } catch {
+        // недоступны — кросс-ссылки просто не отрисуются
+        if (alive) setXrefNames([]);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [book.id, scope, seriesId]);
+
   const dragRef = useRef<DragItem | null>(null);
   const [dragging, setDragging] = useState<DragItem | null>(null);
   const [dropHint, setDropHint] = useState<DropHint | null>(null);
@@ -113,6 +152,7 @@ export default function StructureTab({ book, onOpenScene }: StructureTabProps) {
       const t = await api.getTree(book.id);
       setTree(t);
       setError(null);
+      onDataChanged?.();
       if (t && !initializedRef.current) {
         // Первый показ — раскрываем всё.
         const keys = new Set<string>();
@@ -131,6 +171,7 @@ export default function StructureTab({ book, onOpenScene }: StructureTabProps) {
     } finally {
       setLoading(false);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [book.id]);
 
   useEffect(() => {
@@ -148,14 +189,48 @@ export default function StructureTab({ book, onOpenScene }: StructureTabProps) {
     try {
       const pls = await api.listSeriesPlotlines(seriesId);
       setSeriesPlotlines(pls);
+      onDataChanged?.();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seriesId]);
 
   useEffect(() => {
     void reloadSeries();
   }, [reloadSeries]);
+
+  // Фаза 3 (кросс-ссылки, R2): переход из дерева-обзора/карточки персонажа —
+  // раскрыть книжное событие или подсветить событие цикла и прокрутить к нему.
+  const consumedFocus = useRef(0);
+  useEffect(() => {
+    if (!focus || focus.ts === consumedFocus.current) return;
+    if (focus.kind !== 'plotline' || focus.id == null) return;
+    const pl = (tree?.plotlines ?? []).find((p) => p.id === focus.id);
+    if (pl) {
+      consumedFocus.current = focus.ts;
+      setExpanded((prev) => {
+        const next = new Set(prev);
+        next.add(`pl:${pl.id}`);
+        return next;
+      });
+      window.setTimeout(() => {
+        document
+          .querySelector(`[data-pl-id="${pl.id}"]`)
+          ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      }, 60);
+      return;
+    }
+    const spl = seriesPlotlines.find((p) => p.id === focus.id);
+    if (spl) {
+      consumedFocus.current = focus.ts;
+      window.setTimeout(() => {
+        document
+          .querySelector(`[data-series-pl-id="${spl.id}"]`)
+          ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      }, 60);
+    }
+  }, [focus, tree, seriesPlotlines]);
 
   // '[v10] Копирование карточек (решение №30)': книги цикла для копирования
   // серийного события; выбор — в диалоге CopyToBookDialog.
@@ -852,10 +927,36 @@ export default function StructureTab({ book, onOpenScene }: StructureTabProps) {
 
   const renderPlotline = (pl: PlotlineLeaf) => {
     const open = expanded.has(`pl:${pl.id}`);
+    // Фаза 3 (кросс-ссылки, R2): имена персонажей в названии/описании события —
+    // кликабельные ссылки на карточку персонажа.
+    const renderWithLinks = (text: string) => {
+      if (!onOpenCharacter || xrefNames.length === 0) return text;
+      const segments = splitTextByNames(text, xrefNames);
+      if (segments.length === 1 && !segments[0].name) return text;
+      return segments.map((seg, i) =>
+        seg.name ? (
+          <button
+            key={`xref-${i}`}
+            type="button"
+            className="xref"
+            title={`Открыть карточку персонажа «${seg.name}»`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenCharacter(seg.name!);
+            }}
+          >
+            {seg.text}
+          </button>
+        ) : (
+          <span key={`seg-${i}`}>{seg.text}</span>
+        )
+      );
+    };
     return (
       <div key={`pl-${pl.id}`} className="tree-branch">
         <div
-          className={`tree-row tree-row--plotline${dropClass(pl.id)}${draggingClass({ kind: 'plotline', id: pl.id, parentId: book.id })}`}
+          className={`tree-row tree-row--plotline${dropClass(pl.id)}${draggingClass({ kind: 'plotline', id: pl.id, parentId: book.id })}${focus?.kind === 'plotline' && focus.id === pl.id ? ' tree-row--focus' : ''}`}
+          data-pl-id={pl.id}
           draggable
           onDragStart={(e) => startDrag(e, { kind: 'plotline', id: pl.id, parentId: book.id })}
           onDragEnd={endDrag}
@@ -872,11 +973,11 @@ export default function StructureTab({ book, onOpenScene }: StructureTabProps) {
             {open ? '▼' : '▶'}
           </button>
           <span className="tree-row__title" title={pl.name}>
-            {pl.name}
+            {renderWithLinks(pl.name)}
           </span>
           {pl.description && (
             <span className="tree-row__meta tree-row__meta--grow" title={pl.description}>
-              {pl.description}
+              {renderWithLinks(pl.description)}
             </span>
           )}
           <button
@@ -895,6 +996,11 @@ export default function StructureTab({ book, onOpenScene }: StructureTabProps) {
               { label: 'Изменить…', onClick: () => setDialog({ kind: 'plotline-edit', item: pl }) },
               { label: 'Добавить акт', onClick: () => setDialog({ kind: 'act-new', plotlineId: pl.id }) },
               // '[v10] Решение №30': копия события в сквозные данные цикла.
+              // Фаза 3 (шаг 3, R6): основное discoverable-место копирования —
+              // меню пунктов дерева-обзора «Планирования» (PlanningTree);
+              // пункт здесь оставлен как контекстный дубль, чтобы копирование
+              // оставалось доступным при скрытом дереве (окно 1024–1099 px /
+              // открытая колонка чата).
               ...(seriesId != null
                 ? [{ label: 'Скопировать в цикл', onClick: () => void doCopyPlotlineToSeries(pl) }]
                 : []),
@@ -937,8 +1043,82 @@ export default function StructureTab({ book, onOpenScene }: StructureTabProps) {
     );
   }
 
+  // '[v9] Серийная база знаний': сквозные сюжетные линии серии.
+  // Фаза 3 (R6): в области «Серия» блок событий цикла — сверху (единый
+  // контрол «Книга/Серия» делает переключение осмысленным во всех разделах).
+  const seriesBlock = seriesId != null ? (
+    <div className={`card structure-series${scope === 'series' ? ' structure-series--scoped' : ''}`}>
+      <div className="row row--between">
+        <span className="panel-hint">
+          События цикла «{book.series_name ?? ''}» — сквозные для всех книг цикла и
+          попадают в контекст ИИ каждой книги. Без актов, глав и сцен.
+        </span>
+        <button
+          type="button"
+          className="btn btn--small"
+          disabled={seriesId == null}
+          onClick={() => setDialog({ kind: 'series-plotline-new' })}
+        >
+          + Событие цикла
+        </button>
+      </div>
+      {visibleSeriesPlotlines.length === 0 ? (
+        <p className="placeholder-note">Сквозных событий цикла пока нет.</p>
+      ) : (
+        visibleSeriesPlotlines.map((pl) => (
+          <div
+            className={`rel-row${focus?.kind === 'plotline' && focus.id === pl.id ? ' rel-row--focus' : ''}`}
+            key={pl.id}
+            data-series-pl-id={pl.id}
+          >
+            <span className="rel-row__text">
+              {pl.name}
+              {pl.description && <span className="rel-row__note">{pl.description}</span>}
+            </span>
+            <RowMenu
+              label={pl.name}
+              items={[
+                {
+                  label: 'Изменить…',
+                  onClick: () => setDialog({ kind: 'series-plotline-edit', item: pl })
+                },
+                // '[v10] Решение №30': копия события в книгу цикла.
+                // Фаза 3 (шаг 3, R6): основное discoverable-место — меню пункта
+                // дерева-обзора «Планирования»; здесь — контекстный дубль
+                // (доступен при скрытом дереве).
+                {
+                  label: 'Скопировать в книгу…',
+                  onClick: () => {
+                    setError(null);
+                    setCopySeriesPl(pl);
+                  }
+                },
+                {
+                  label: 'Удалить…',
+                  danger: true,
+                  onClick: () =>
+                    setDialog({
+                      kind: 'delete',
+                      title: 'Удалить событие цикла?',
+                      message: `Событие цикла «${pl.name}» будет удалено. Это действие необратимо.`,
+                      run: async () => {
+                        await api.deletePlotline(pl.id);
+                        await reloadSeries();
+                      }
+                    })
+                }
+              ]}
+            />
+          </div>
+        ))
+      )}
+    </div>
+  ) : null;
+
   return (
     <div className="structure">
+      {scope === 'series' && seriesBlock}
+
       <div className="structure__toolbar">
         <button type="button" className="btn btn--small" onClick={() => setDialog({ kind: 'plotline-new' })}>
           + Событие
@@ -964,68 +1144,7 @@ export default function StructureTab({ book, onOpenScene }: StructureTabProps) {
 
       {error && <p className="status-err">{error}</p>}
 
-      {/* '[v9] Серийная база знаний': сквозные сюжетные линии серии. */}
-      {seriesId != null && (
-        <div className="card structure-series">
-          <div className="row row--between">
-            <span className="panel-hint">
-              События цикла «{book.series_name ?? ''}» — сквозные для всех книг цикла и
-              попадают в контекст ИИ каждой книги. Без актов, глав и сцен.
-            </span>
-            <button
-              type="button"
-              className="btn btn--small"
-              disabled={seriesId == null}
-              onClick={() => setDialog({ kind: 'series-plotline-new' })}
-            >
-              + Событие цикла
-            </button>
-          </div>
-          {visibleSeriesPlotlines.length === 0 ? (
-            <p className="placeholder-note">Сквозных событий цикла пока нет.</p>
-          ) : (
-            visibleSeriesPlotlines.map((pl) => (
-              <div className="rel-row" key={pl.id}>
-                <span className="rel-row__text">
-                  {pl.name}
-                  {pl.description && <span className="rel-row__note">{pl.description}</span>}
-                </span>
-                <RowMenu
-                  label={pl.name}
-                  items={[
-                    {
-                      label: 'Изменить…',
-                      onClick: () => setDialog({ kind: 'series-plotline-edit', item: pl })
-                    },
-                    // '[v10] Решение №30': копия события в книгу цикла.
-                    {
-                      label: 'Скопировать в книгу…',
-                      onClick: () => {
-                        setError(null);
-                        setCopySeriesPl(pl);
-                      }
-                    },
-                    {
-                      label: 'Удалить…',
-                      danger: true,
-                      onClick: () =>
-                        setDialog({
-                          kind: 'delete',
-                          title: 'Удалить событие цикла?',
-                          message: `Событие цикла «${pl.name}» будет удалено. Это действие необратимо.`,
-                          run: async () => {
-                            await api.deletePlotline(pl.id);
-                            await reloadSeries();
-                          }
-                        })
-                    }
-                  ]}
-                />
-              </div>
-            ))
-          )}
-        </div>
-      )}
+      {scope !== 'series' && seriesBlock}
 
       {!tree || tree.plotlines.length === 0 ? (
         <div className="card">
