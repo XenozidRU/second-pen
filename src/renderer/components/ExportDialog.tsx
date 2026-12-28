@@ -6,6 +6,9 @@ import type { ExportFormat, ExportScope, StructureTree } from '../api';
 // Диалог экспорта книги (WP8, ТЗ 5.1.12): формат (TXT/MD/FB2/EPUB) и область
 // (вся книга / глава / сцена). Структура подгружается для выбора главы/сцены.
 // Сохранение через диалог в главном процессе; отмена диалога закрывает окно.
+// Фаза 5 «ядро в поток»: пресеты initialScope/initialChapterId — экспорт
+// открывается с выбранной областью из вкладки «Сборка» («Экспорт главы…»);
+// сброс состояния при смене пресета — через key в ProjectScreen.
 
 interface ChapterOption {
   id: number;
@@ -19,14 +22,25 @@ interface ExportDialogProps {
   onClose: () => void;
   /** Уведомление об успехе (показывается на экране проекта). */
   onDone: (message: string) => void;
+  /** Фаза 5: пресет области экспорта (по умолчанию — вся книга). */
+  initialScope?: ExportScope;
+  /** Фаза 5: пресет главы (для scope='chapter'; выбор из вкладки «Сборка»). */
+  initialChapterId?: number | null;
 }
 
-export default function ExportDialog({ bookId, bookTitle, onClose, onDone }: ExportDialogProps) {
+export default function ExportDialog({
+  bookId,
+  bookTitle,
+  onClose,
+  onDone,
+  initialScope,
+  initialChapterId
+}: ExportDialogProps) {
   const [tree, setTree] = useState<StructureTree | null>(null);
   const [treeError, setTreeError] = useState<string | null>(null);
   const [format, setFormat] = useState<ExportFormat>('epub');
-  const [scope, setScope] = useState<ExportScope>('book');
-  const [chapterId, setChapterId] = useState<number | null>(null);
+  const [scope, setScope] = useState<ExportScope>(initialScope ?? 'book');
+  const [chapterId, setChapterId] = useState<number | null>(initialChapterId ?? null);
   const [sceneId, setSceneId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

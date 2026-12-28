@@ -1,11 +1,12 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import * as api from '../api';
-import type { BookView } from '../api';
+import type { BookView, ExportScope } from '../api';
 import ConceptTab from '../components/concept/ConceptTab';
 import ChatPanel from '../components/chat/ChatPanel';
 import TextTab from '../components/text/TextTab';
 import StylesTab from '../components/styles/StylesTab';
 import ImportTab from '../components/import/ImportTab';
+import AssemblyTab from '../components/assembly/AssemblyTab';
 import ExportDialog from '../components/ExportDialog';
 import PlanningArea, { type PlanningTab } from '../components/planning/PlanningArea';
 import { ConfirmDialog, dialogError } from '../components/structure/StructureDialogs';
@@ -37,6 +38,10 @@ import { ConfirmDialog, dialogError } from '../components/structure/StructureDia
 // область PlanningArea: один контрол «Книга/Серия» наверху (вместо радиогрупп в
 // вкладках), левое дерево-обзор (события/персонажи/мир), кросс-ссылки и единое
 // место действий «Скопировать в цикл/книгу» (меню пунктов дерева).
+// Фаза 5 «ядро в поток» (план §4, фаза 5): вкладка «Сборка» этапа «Сборка» —
+// представление «Сборка книги» (AssemblyTab): главы, собранные из сцен,
+// индикатор готовности (черновик/готово), видимый «режим рукописи» и понятный
+// путь к экспорту (вся книга / глава). Заглушка Фазы 2 заменена.
 
 type ProjectTab =
   | 'structure'
@@ -108,17 +113,28 @@ interface ProjectScreenProps {
   initialTab?: ProjectTab;
   /** Фаза 1: ссылка «настроить голос → Аудио» с вкладки «Персонажи и связи». */
   onOpenAudio?: () => void;
+  /** Фаза 5: «режим рукописи» с вкладки «Сборка» — редактор на сплошном чтении. */
+  onOpenManuscript?: () => void;
 }
 
-export default function ProjectScreen({ book, onBack, onOpenScene, initialTab, onOpenAudio }: ProjectScreenProps) {
+export default function ProjectScreen({
+  book,
+  onBack,
+  onOpenScene,
+  initialTab,
+  onOpenAudio,
+  onOpenManuscript
+}: ProjectScreenProps) {
   // Фаза 2: состояние = этап + вкладка внутри этапа. Дефолт — начало авторского
   // пути («Замысел»); вход из меню «Импорт…» в библиотеке открывает этап
   // «Сборка» с вкладкой «Импорт».
   const [stage, setStage] = useState<ProjectStage>(initialTab ? stageOfTab(initialTab) : 'idea');
   const [tab, setTab] = useState<ProjectTab>(initialTab ?? 'concept');
   const [chatOpen, setChatOpen] = useState(true);
-  // WP8 (ТЗ 5.1.12): экспорт книги и создание копии.
-  const [exportOpen, setExportOpen] = useState(false);
+  // WP8 (ТЗ 5.1.12): экспорт книги и создание копии. Фаза 5: диалог экспорта
+  // открывается и из топбара (вся книга), и из вкладки «Сборка» (вся книга /
+  // конкретная глава — пресет scope/chapterId).
+  const [exportState, setExportState] = useState<{ scope: ExportScope; chapterId: number | null } | null>(null);
   const [copyOpen, setCopyOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -191,7 +207,7 @@ export default function ProjectScreen({ book, onBack, onOpenScene, initialTab, o
           onClick={() => {
             setNotice(null);
             setActionError(null);
-            setExportOpen(true);
+            setExportState({ scope: 'book', chapterId: null });
           }}
         >
           Экспорт
@@ -284,15 +300,22 @@ export default function ProjectScreen({ book, onBack, onOpenScene, initialTab, o
               {tab === 'styles' && <StylesTab book={book} />}
               {tab === 'import' && <ImportTab book={book} />}
               {tab === 'assembly' && (
-                <div className="card">
-                  <h2>Сборка книги</h2>
-                  <p className="placeholder-note">
-                    Здесь появится представление «Сборка»: главы, собранные из сцен, индикатор
-                    готовности (черновик/готово) и понятный путь к экспорту — Фаза 5 плана
-                    «ядро в поток». Экспорт книги уже доступен кнопкой «Экспорт» на верхней
-                    панели. Импорт готовой книги — на вкладке «Импорт» этого же этапа.
-                  </p>
-                </div>
+                <AssemblyTab
+                  book={book}
+                  onOpenScene={onOpenScene}
+                  onOpenManuscript={() => onOpenManuscript?.()}
+                  onExportBook={() => {
+                    setNotice(null);
+                    setActionError(null);
+                    setExportState({ scope: 'book', chapterId: null });
+                  }}
+                  onExportChapter={(chapterId) => {
+                    setNotice(null);
+                    setActionError(null);
+                    setExportState({ scope: 'chapter', chapterId });
+                  }}
+                  onGoPlanning={() => switchStage('planning')}
+                />
               )}
             </>
           )}
@@ -301,11 +324,14 @@ export default function ProjectScreen({ book, onBack, onOpenScene, initialTab, o
         {chatOpen && <ChatPanel book={book} onOpenScene={onOpenScene} />}
       </div>
 
-      {exportOpen && (
+      {exportState && (
         <ExportDialog
+          key={`export:${exportState.scope}:${exportState.chapterId ?? ''}`}
           bookId={book.id}
           bookTitle={book.title}
-          onClose={() => setExportOpen(false)}
+          initialScope={exportState.scope}
+          initialChapterId={exportState.chapterId}
+          onClose={() => setExportState(null)}
           onDone={(msg) => setNotice(msg)}
         />
       )}

@@ -1260,11 +1260,16 @@ code {
 }
 
 /* '[v10]' Бейдж голоса сцены (решение №33): в «Структуре» и «Редакторе»
-    видно, каким стилем написана сцена. */
+    видно, каким стилем написана сцена.
+    Отладка контраста (28.12.2026, визуальная инспекция Фазы 5): текст —
+    var(--accent-text), а не var(--accent): в тёмной теме #7c3aed на
+    --accent-soft давал 2.47:1 (ниже WCAG AA 4.5:1, ТЗ 7.1); --accent-text
+    даёт ≥4.5:1 в обеих темах (светлая 4.8:1, тёмная 5.2:1). Рамка остаётся
+    var(--accent) — декоративная, под правило контраста текста не подпадает. */
 .badge--voice {
   background: var(--accent-soft);
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-text);
   max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -5053,4 +5058,267 @@ code {
   .planning-tree {
     display: none;
   }
+}
+
+/* ============================================================
+   Фаза 5 «ядро в поток» — представление «Сборка книги»
+   (этап «Сборка» степпера; главы из сцен, готовность, путь
+   к экспорту и «режиму рукописи»). Готовность — производная
+   от текста сцен (assemblyModel.ts); цветовые токены бейджей
+   подобраны под WCAG AA 4.5:1 в обеих темах (ТЗ 7.1):
+   светлая #15803a ≈ 5.0:1 и #b45309 ≈ 5.0:1 на белом;
+   тёмная #16a34a ≈ 5.1:1 и #f59e0b ≈ 7.8:1 на --surface.
+   ============================================================ */
+
+.assembly {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.assembly__head-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.assembly__hint {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.assembly__actions {
+  flex: none;
+  gap: 8px;
+}
+
+.assembly__stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.assembly__stat b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.assembly__readiness {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.assembly__progress {
+  flex: 1 1 auto;
+  max-width: 420px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.assembly__progress-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.3s ease;
+}
+
+.assembly__readiness-text {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.assembly__list-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.assembly__list-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.assembly__chapters {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.assembly-group__title {
+  margin: 6px 0 2px;
+  font-size: 14px;
+}
+
+.assembly-act__title {
+  margin: 8px 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.assembly-chapter {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.assembly-chapter__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+}
+
+.assembly-chapter__expander {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.assembly-chapter__expander:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.assembly-chapter__no {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.assembly-chapter__title {
+  flex: none;
+  max-width: 28ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.assembly-chapter__stats {
+  margin-left: auto;
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.assembly-chapter__actions {
+  flex: none;
+  gap: 6px;
+}
+
+.assembly-chapter__scenes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.assembly-scene {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.assembly-scene:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.assembly-scene__no {
+  flex: none;
+  min-width: 16px;
+  text-align: right;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.assembly-scene__title {
+  flex: none;
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.assembly-scene__preview {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.assembly-scene__words {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* Бейджи готовности: «Готово»/«Есть текст» — зелёный, «Черновик» —
+   янтарный, «Пусто»/«Без сцен» — приглушённый с пунктиром. */
+.assembly-badge--ready,
+.assembly-badge--written {
+  color: #15803a;
+  border-color: #15803a;
+}
+
+.assembly-badge--draft {
+  color: #b45309;
+  border-color: #b45309;
+}
+
+.assembly-badge--empty {
+  border-style: dashed;
+}
+
+:root[data-theme='dark'] .assembly-badge--ready,
+:root[data-theme='dark'] .assembly-badge--written {
+  color: #16a34a;
+  border-color: #16a34a;
+}
+
+:root[data-theme='dark'] .assembly-badge--draft {
+  color: #f59e0b;
+  border-color: #f59e0b;
 }

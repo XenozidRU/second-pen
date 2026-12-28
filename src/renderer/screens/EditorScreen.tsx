@@ -12,6 +12,8 @@ import { formatInt, formatK } from '../format';
 // Экран «Редактор» (ТЗ 5.1.8, WP3): блоки сцен с автосохранением, навигатор
 // по главам/сценам, панель форматирования, «режим рукописи» (решение №10 —
 // единый документ для чтения), индикатор позиции и выбор шрифта.
+// Фаза 5 «ядро в поток»: проп initialManuscript — открыть сразу в «режиме
+// рукописи» (сплошное чтение) с вкладки «Сборка» («Режим рукописи»).
 
 interface EditorScene {
   id: number;
@@ -109,17 +111,26 @@ interface EditorScreenProps {
   book: BookView;
   /** Сцена, на которую открыли редактор (из структуры или «Продолжить»). */
   initialSceneId: number | null;
+  /** Фаза 5 «ядро в поток»: открыть сразу в «режиме рукописи» (сплошное
+      чтение, решение №10) — с вкладки «Сборка» («Режим рукописи»). */
+  initialManuscript?: boolean;
   onBack: () => void;
   /** Вернуться к структуре книги (кнопка «Открыть в структуре»). */
   onOpenStructure: () => void;
 }
 
-export default function EditorScreen({ book, initialSceneId, onBack, onOpenStructure }: EditorScreenProps) {
+export default function EditorScreen({
+  book,
+  initialSceneId,
+  initialManuscript,
+  onBack,
+  onOpenStructure
+}: EditorScreenProps) {
   const [chapters, setChapters] = useState<EditorChapter[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeSceneId, setActiveSceneId] = useState<number | null>(null);
-  const [manuscript, setManuscript] = useState(false);
+  const [manuscript, setManuscript] = useState(!!initialManuscript);
   const [fontId, setFontId] = useState<string>(initialFontId);
   const [remountKeys, setRemountKeys] = useState<Record<number, number>>({});
   const [dialog, setDialog] = useState<EditorDialog>(null);

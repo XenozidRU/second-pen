@@ -26,6 +26,9 @@ export default function App() {
   const [activeBook, setActiveBook] = useState<BookView | null>(null);
   // WP3: сцена, на которую открыт редактор (null — последняя по времени).
   const [editorSceneId, setEditorSceneId] = useState<number | null>(null);
+  // Фаза 5 «ядро в поток»: редактор открывается в «режиме рукописи» (сплошное
+  // чтение, решение №10) — с вкладки «Сборка» («Режим рукописи»).
+  const [editorManuscript, setEditorManuscript] = useState(false);
   // Отладка №5: стартовая вкладка «Проекта» (null — «Структура»). Используется,
   // когда книгу открывают из меню «Импорт…» в библиотеке.
   const [projectTab, setProjectTab] = useState<'structure' | 'import' | null>(null);
@@ -68,8 +71,10 @@ export default function App() {
   const openBookImport = (book: BookView) => openBook(book, 'import');
 
   // Открыть редактор (WP3): на конкретной сцене или на последней.
-  const openEditor = (sceneId: number | null) => {
+  // Фаза 5: manuscript=true — сразу в «режиме рукописи» (сплошное чтение).
+  const openEditor = (sceneId: number | null, manuscript = false) => {
     setEditorSceneId(sceneId);
+    setEditorManuscript(manuscript);
     setScreen('editor');
   };
 
@@ -185,6 +190,7 @@ export default function App() {
             onBack={() => setScreen('library')}
             onOpenScene={(sceneId) => openEditor(sceneId)}
             onOpenAudio={() => setScreen('audio')}
+            onOpenManuscript={() => openEditor(null, true)}
           />
         )}
         {screen === 'models' && <ModelsScreen />}
@@ -200,9 +206,10 @@ export default function App() {
         {screen === 'editor' &&
           (activeBook ? (
             <EditorScreen
-              key={`${activeBook.id}:${editorSceneId ?? 'last'}`}
+              key={`${activeBook.id}:${editorSceneId ?? 'last'}:${editorManuscript ? 'ms' : 'sc'}`}
               book={activeBook}
               initialSceneId={editorSceneId}
+              initialManuscript={editorManuscript}
               onBack={() => setScreen('project')}
               onOpenStructure={() => setScreen('project')}
             />

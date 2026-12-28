@@ -8,11 +8,12 @@
 //   1) «Проект» подаёт авторский путь: степпер из 4 этапов в порядке потока
 //      (Замысел → Планирование → Написание → Сборка), дефолт — «Замысел»;
 //   2) вкладки разложены по этапам: Замысел=Концепция; Планирование=Структура+
-//      Основы мира+Персонажи и связи; Написание=Текст+Стили; Сборка=Сборка
-//      (заглушка Фазы 5)+Импорт; переключение этапов работает;
+//      Основы мира+Персонажи и связи; Написание=Текст+Стили; Сборка=Сборка+
+//      Импорт; переключение этапов работает;
 //   3) вся функциональность достижима (ничего не потеряно): вкладка «Концепция»
 //      рендерит 8 полей, «Текст» — панель генерации, «Импорт» — 3 шага
-//      мастера, «Сборка» — заглушку;
+//      мастера, «Сборка» — представление «Сборка книги» (Фаза 5: главы из
+//      сцен с индикатором готовности; критерии Фазы 5 — check-phase5.js);
 //   4) топбар Фазы 1 сохранён: нет кнопки «Импорт», есть «Экспорт»/«Создать
 //      копию»/«ИИ-чат»;
 //   5) канонический вход из «Библиотеки»: меню «Импорт…» пустой книги открывает
@@ -172,7 +173,7 @@ async function main() {
   check('Фаза 2: вкладка «Концепция» — 8 полей',
     await evalIn(`document.querySelectorAll('.concept-field__input').length === 8`));
 
-  // 4d. «Сборка» (заглушка Фазы 5).
+  // 4d. «Сборка» (представление Фазы 5: главы из сцен с готовностью).
   await clickStage('Сборка');
   await sleep(250);
   const asmTabClicked = await evalIn(`(() => {
@@ -181,13 +182,21 @@ async function main() {
     b.click();
     return true;
   })()`);
-  await sleep(300);
+  await sleep(500);
   const asmUi = await evalIn(`(() => {
     const t = document.body.innerText;
-    return { h2: t.includes('Сборка книги'), phase5: t.includes('Фаза 5') };
+    // Фикстура книги: 1 глава, 1 сцена без текста → статус «Черновик».
+    return {
+      h2: t.includes('Сборка книги'),
+      chapter: !!document.querySelector('.assembly-chapter__title'),
+      draft: !!document.querySelector('.assembly-badge--draft'),
+      exportBtn: [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Экспорт книги'),
+      manuscriptBtn: [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Режим рукописи')
+    };
   })()`);
-  check('Фаза 2: вкладка «Сборка» — заглушка с пояснением (Фаза 5)',
-    asmTabClicked && asmUi.h2 && asmUi.phase5, JSON.stringify(asmUi));
+  check('Фаза 2: вкладка «Сборка» — представление «Сборка книги» (главы из сцен, готовность, экспорт)',
+    asmTabClicked && asmUi.h2 && asmUi.chapter && asmUi.draft && asmUi.exportBtn && asmUi.manuscriptBtn,
+    JSON.stringify(asmUi));
 
   // 4e. «Импорт» (этап «Сборка»): 3 шага мастера.
   await evalIn(`(() => {
