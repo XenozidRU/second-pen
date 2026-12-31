@@ -46,7 +46,7 @@ export default function Sidebar({
   // Отладка №7: версия приложения — из package.json (app:info), схема БД — из db:status.
   // Захардкоженные «фаза 3 · v0.1.0» и «схема БД v6» заменены фактическими данными.
   const versionLabel = appVersion ? `v${appVersion}` : '';
-  const schemaNote = schemaVersion != null ? `ТЗ v1.9 · схема БД v${schemaVersion}` : 'ТЗ v1.9';
+  const schemaNote = schemaVersion != null ? `ТЗ v2.0 · схема БД v${schemaVersion}` : 'ТЗ v2.0';
   return (
     <aside className="sidebar">
       <div className="sidebar__brand">

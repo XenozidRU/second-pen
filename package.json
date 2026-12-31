@@ -1,7 +1,7 @@
 {
   "name": "kabir-cabinet",
   "productName": "Второе перо",
-  "version": "0.4.15",
+  "version": "0.4.16",
   "description": "«Второе перо» — локальное десктоп-приложение для написания книг с ИИ-помощью",
   "main": "src/main/main.js",
   "private": true,
