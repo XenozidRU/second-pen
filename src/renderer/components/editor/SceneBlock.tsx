@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useEditor, EditorContent, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
+import { DialogueDashExtension } from './dialogueDash';
 import * as api from '../../api';
 import type { SceneLeaf, SceneView, SmartEditOp } from '../../api';
 import { SMART_EDIT_OPS } from '../../api';
@@ -134,7 +135,7 @@ export default function SceneBlock({
   flushRef.current = flush;
 
   const editor = useEditor({
-    extensions: [StarterKit],
+    extensions: [StarterKit, DialogueDashExtension],
     content: parseContent(scene.contentJson),
     editable: true,
     onUpdate: () => {
@@ -413,7 +414,17 @@ export default function SceneBlock({
             { label: 'Сохранить версию…', onClick: () => onSaveVersion(scene.id, scene.title) },
             { label: 'История версий…', onClick: () => onHistory(scene.id, scene.title) },
             { label: 'Открыть в структуре', onClick: onOpenInStructure },
-            { label: 'Удалить сцену…', danger: true, onClick: () => onDelete(scene.id, scene.title) }
+            {
+              label: 'Удалить сцену…',
+              danger: true,
+              // Решение заказчика 31.12.2026: удалять можно только пустые сцены.
+              disabled: scene.char_count > 0,
+              title:
+                scene.char_count > 0
+                  ? 'Удаление доступно только для пустых сцен — сначала очистите текст сцены'
+                  : undefined,
+              onClick: () => onDelete(scene.id, scene.title)
+            }
           ]}
         />
       </header>

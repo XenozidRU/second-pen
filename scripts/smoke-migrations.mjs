@@ -168,6 +168,13 @@ function main() {
   // 2. Откат к v1.
   dbh.exec('BEGIN');
   try {
+    // Если в боевой БД уже есть миграционные бэкапы (например, реальный прогон
+    // v9→v10 при обновлении приложения), в копии они остаются висячими указателями
+    // (папки backups в боевом каталоге не копируются) и ломают счётчики ниже:
+    // проверки ждут ровно те бэкапы, которые создаст этот прогон. Удаляем их.
+    if (dbh.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='backup'").get()) {
+      dbh.exec("DELETE FROM backup WHERE kind='auto' AND path LIKE '%migration-%'");
+    }
     // Таблицы аудио (v5) и music_track (v7) — сносим: миграции v4→v5/v6→v7
     // создадут их заново.
     dbh.exec('DROP TABLE IF EXISTS audio_segment; DROP TABLE IF EXISTS audio_asset; DROP TABLE IF EXISTS music_track;');

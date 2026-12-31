@@ -730,6 +730,12 @@ export default function StructureTab({ book, onOpenScene, scope = 'book', focus,
           {
             label: 'Удалить…',
             danger: true,
+            // Решение заказчика 31.12.2026: удалять можно только пустые сцены.
+            disabled: scene.char_count > 0,
+            title:
+              scene.char_count > 0
+                ? 'Удаление доступно только для пустых сцен — сначала очистите текст сцены'
+                : undefined,
             onClick: () =>
               setDialog({
                 kind: 'delete',
@@ -847,6 +853,15 @@ export default function StructureTab({ book, onOpenScene, scope = 'book', focus,
               {
                 label: 'Удалить…',
                 danger: true,
+                // Решение заказчика 31.12.2026: удалять можно только пустые главы —
+                // без текста сцен и без ключевых точек (каскад удалил бы их молча).
+                disabled: chapter.char_count > 0 || chapter.key_points.length > 0,
+                title:
+                  chapter.char_count > 0 || chapter.key_points.length > 0
+                    ? `Удаление доступно только для пустых глав — сначала очистите текст сцен${
+                        chapter.key_points.length > 0 ? ' и удалите ключевые точки' : ''
+                      }`
+                    : undefined,
                 onClick: () =>
                   setDialog({
                     kind: 'delete',

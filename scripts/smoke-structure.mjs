@@ -158,13 +158,48 @@ try {
     `версий: ${versions.length}`
   );
 
+  // --- Удаление только пустых глав/сцен (решение заказчика 31.12.2026) -------
+  let nonEmptySceneRejected = false;
+  try {
+    structure.deleteScene(sc1.id); // у сцены есть текст
+  } catch {
+    nonEmptySceneRejected = true;
+  }
+  check('deleteScene: непустая сцена не удаляется', nonEmptySceneRejected);
+
+  let nonEmptyChapterRejected = false;
+  try {
+    structure.deleteChapter(ch2.id); // в главе есть сцена с текстом
+  } catch {
+    nonEmptyChapterRejected = true;
+  }
+  check('deleteChapter: глава с текстом сцены не удаляется', nonEmptyChapterRejected);
+
+  let kpChapterRejected = false;
+  try {
+    structure.deleteChapter(ch3.id); // в главе есть ключевая точка (веха)
+  } catch {
+    kpChapterRejected = true;
+  }
+  check('deleteChapter: глава с ключевой точкой не удаляется', kpChapterRejected);
+
+  const chEmpty = structure.createChapter(act1.id);
+  structure.deleteChapter(chEmpty.id); // пустая глава удаляется без ограничений
+  const emptyChapterGone = !structure
+    .getBookStructure(book.id)
+    .plotlines.flatMap((pl) => pl.acts)
+    .flatMap((a) => a.chapters)
+    .some((ch) => ch.id === chEmpty.id);
+  check('deleteChapter: пустая глава удаляется', emptyChapterGone);
+
   // --- Каскадное удаление ---------------------------------------------------
+  structure.saveScene(sc1.id, doc(''), ''); // сцена очищена — удаление разрешено
   structure.deleteScene(sc1.id);
   tree = structure.getBookStructure(book.id);
   const sceneGone = tree.plotlines.every(
     (pl) => pl.acts.every((a) => a.chapters.every((ch) => ch.scenes.every((s) => s.id !== sc1.id)))
   );
-  check('deleteScene: сцена удалена из дерева', sceneGone);
+  check('deleteScene: пустая сцена удалена из дерева', sceneGone);
   check(
     'deleteScene: версии сцены удалены каскадом',
     db.handle().prepare('SELECT COUNT(*) AS c FROM scene_version WHERE scene_id = ?').get(sc1.id).c === 0

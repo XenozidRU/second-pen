@@ -217,6 +217,10 @@ try {
   check('search: своя книга 2 находится своим вектором', ownBook2.length > 0 && ownBook2[0].sceneId === sc3.id);
 
   // --- 8. deleteScene через хук структуры --------------------------------------
+  // Решение заказчика 31.12.2026: удалять можно только пустые сцены — сначала
+  // очищаем текст. Хук onSceneSaved здесь не подключён, поэтому чанки сцены
+  // остаются в индексе до удаления, и хук onSceneDeleted обязан их вычистить.
+  structure.saveScene(sc2.id, doc(''), '');
   const chunksBeforeDel = rag.status().chunks;
   structure.deleteScene(sc2.id); // должен дёрнуть onSceneDeleted → rag.deleteScene
   const chunksAfterDel = rag.status().chunks;

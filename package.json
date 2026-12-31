@@ -49,6 +49,7 @@
     "check-music": "electron scripts/check-music.js",
     "sync-schema": "node scripts/sync-schema.mjs",
     "check-menu": "electron scripts/check-menu.js",
+    "check-editor-0416": "electron scripts/check-editor-0416.js",
     "icon": "node scripts/make-icon.mjs",
     "dist": "npm run build && electron-builder --win"
   },

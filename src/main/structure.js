@@ -440,6 +440,21 @@ function deleteChapter(id) {
   requireReady();
   const row = dbh.prepare('SELECT * FROM chapter WHERE id = ?').get(Number(id));
   if (!row) throw new Error('Глава не найдена');
+  // Решение заказчика 31.12.2026: удалять можно только ПУСТЫЕ главы — без текста
+  // сцен и без ключевых точек (каскад удалил бы и то, и другое молча).
+  const stats = dbh
+    .prepare(
+      `SELECT COALESCE(SUM(LENGTH(content_text)), 0) AS chars,
+              (SELECT COUNT(*) FROM key_point WHERE chapter_id = ?) AS kps
+         FROM scene WHERE chapter_id = ?`
+    )
+    .get(row.id, row.id);
+  if (stats.chars > 0 || stats.kps > 0) {
+    throw new Error(
+      `Глава «${row.title}» не пуста: удаление доступно только для пустых глав — ` +
+        `сначала очистите текст сцен${stats.kps > 0 ? ' и удалите ключевые точки' : ''}`
+    );
+  }
   // WP14: до каскада — хук чистит аудио-файлы главы (после DELETE строк
   // audio_asset уже не будет).
   fireHook('onChaptersDeleting', [row.id]);
@@ -482,6 +497,12 @@ function deleteScene(id) {
   requireReady();
   const row = dbh.prepare('SELECT * FROM scene WHERE id = ?').get(Number(id));
   if (!row) throw new Error('Сцена не найдена');
+  // Решение заказчика 31.12.2026: удалять можно только ПУСТЫЕ сцены (без текста).
+  if ((row.content_text ?? '').length > 0) {
+    throw new Error(
+      `Сцена «${row.title}» не пуста: удаление доступно только для пустых сцен — сначала очистите её текст`
+    );
+  }
   const bookId = bookIdOfChapter(row.chapter_id);
   dbh.prepare('DELETE FROM scene WHERE id = ?').run(row.id); // каскад: scene_version, участники
   recalcChapterWords(row.chapter_id);

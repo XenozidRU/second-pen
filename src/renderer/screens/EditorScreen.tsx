@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
 import { useEditor, EditorContent, type Editor } from '@tiptap/react';
 import type { ChainedCommands } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
@@ -52,6 +53,20 @@ const FONT_KEY = 'kabir.editor.font';
 function initialFontId(): string {
   const saved = localStorage.getItem(FONT_KEY);
   return FONTS.some((f) => f.id === saved) ? (saved as string) : 'roboto';
+}
+
+// Ширина текстовой колонки (решение 29.12.2026): сплиттер между документом и
+// навигатором, пресеты «Обычно» (880 px ≈ 110 знаков с пробелами) и «Широко»;
+// значение хранится в localStorage (тот же паттерн, что у шрифта).
+const WIDTH_KEY = 'kabir.editor.docWidth';
+const WIDTH_DEFAULT = 880;
+const WIDTH_MIN = 360;
+const NAV_MIN = 280; // минимум навигатора; остальное место занимает документ
+const SPLITTER_W = 7;
+
+function initialDocWidth(): number {
+  const saved = Number(localStorage.getItem(WIDTH_KEY));
+  return Number.isFinite(saved) && saved >= WIDTH_MIN ? Math.round(saved) : WIDTH_DEFAULT;
 }
 
 // «Режим рукописи»: главы становятся заголовками 1-го уровня, сцены —
@@ -132,6 +147,11 @@ export default function EditorScreen({
   const [activeSceneId, setActiveSceneId] = useState<number | null>(null);
   const [manuscript, setManuscript] = useState(!!initialManuscript);
   const [fontId, setFontId] = useState<string>(initialFontId);
+  const [docW, setDocW] = useState<number>(initialDocWidth);
+  const [splitterDrag, setSplitterDrag] = useState(false);
+  const mainRef = useRef<HTMLDivElement | null>(null);
+  const docWRef = useRef(docW);
+  docWRef.current = docW;
   const [remountKeys, setRemountKeys] = useState<Record<number, number>>({});
   const [dialog, setDialog] = useState<EditorDialog>(null);
   const [collapsedChapters, setCollapsedChapters] = useState<Set<number>>(new Set());
@@ -356,6 +376,73 @@ export default function EditorScreen({
     localStorage.setItem(FONT_KEY, id);
   };
 
+  // --- Ширина текстовой колонки: клампы, сохранение, перетаскивание -------
+
+  const clampW = useCallback((w: number) => {
+    const main = mainRef.current;
+    const max = main ? main.clientWidth - NAV_MIN - SPLITTER_W : 1600;
+    return Math.max(WIDTH_MIN, Math.min(Math.round(w), max));
+  }, []);
+
+  const setWidth = useCallback(
+    (w: number) => {
+      const clamped = clampW(w);
+      setDocW(clamped);
+      try {
+        localStorage.setItem(WIDTH_KEY, String(clamped));
+      } catch {
+        /* хранилище недоступно — ширина живёт до конца сессии */
+      }
+    },
+    [clampW]
+  );
+
+  // При ресайзе окна (и при монтировании) сохранённая ширина клампится.
+  useEffect(() => {
+    const onResize = () => setDocW((w) => clampW(w));
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [clampW]);
+
+  const onSplitterDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setSplitterDrag(true);
+  };
+
+  const onSplitterMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!splitterDrag || !mainRef.current) return;
+    // Навигатор слева (31.12.2026): ширина колонки считается от правого края контейнера.
+    setDocW(clampW(mainRef.current.getBoundingClientRect().right - e.clientX - SPLITTER_W / 2));
+  };
+
+  const onSplitterUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!splitterDrag) return;
+    e.currentTarget.releasePointerCapture(e.pointerId);
+    setSplitterDrag(false);
+    try {
+      localStorage.setItem(WIDTH_KEY, String(docWRef.current));
+    } catch {
+      /* игнорируем */
+    }
+  };
+
+  const onSplitterKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    // Навигатор слева (31.12.2026): документ прижат к правому краю, поэтому
+    // стрелки зеркальны прежним — ArrowLeft двигает разделитель влево (колонка
+    // шире), ArrowRight — вправо (колонка уже). Как и перетаскивание мышью.
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      setWidth(docWRef.current + 20);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      setWidth(docWRef.current - 20);
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      setWidth(WIDTH_DEFAULT);
+    }
+  };
+
   // Панель форматирования: команды применяются к активному блоку сцены.
   const run = (fn: (chain: ChainedCommands) => void) => {
     const ed = activeSceneId != null ? editorsRef.current.get(activeSceneId) : null;
@@ -429,6 +516,29 @@ export default function EditorScreen({
             ))}
           </select>
         </label>
+        <div className="editor-topbar__width" role="group" aria-label="Ширина текстовой колонки">
+          <button
+            type="button"
+            className={`btn btn--small${docW === WIDTH_DEFAULT ? ' is-on' : ''}`}
+            onClick={() => setWidth(WIDTH_DEFAULT)}
+            title="Обычно: около 880 px — до 110 знаков с пробелами в строке"
+          >
+            Обычно
+          </button>
+          <button
+            type="button"
+            className="btn btn--small"
+            onClick={() => {
+              if (mainRef.current) setWidth(mainRef.current.clientWidth - NAV_MIN - SPLITTER_W);
+            }}
+            title="Широко: текстовая колонка максимально широкая"
+          >
+            Широко
+          </button>
+          <span className="editor-topbar__readout">
+            {docW} px ≈ {Math.round(docW / 8)} симв.
+          </span>
+        </div>
         <button
           type="button"
           className={`btn btn--small${manuscript ? ' btn--accent' : ''}`}
@@ -476,8 +586,75 @@ export default function EditorScreen({
         </div>
       )}
 
-      <div className="editor-main">
-        <div className="editor-document">
+      <div className="editor-main" ref={mainRef}>
+        {/* Навигатор слева от документа (решение заказчика 31.12.2026). */}
+        <aside className="editor-navigator" aria-label="Навигатор по главам и сценам">
+          <div className="editor-navigator__head">
+            <span>Навигатор</span>
+            <span className="editor-navigator__count">
+              {flatScenes.length} сц. · {totalWords} сл.
+            </span>
+          </div>
+          <div className="editor-navigator__list">
+            {(chapters ?? []).map((ch) => {
+              const collapsed = collapsedChapters.has(ch.id);
+              return (
+                <div key={ch.id} className="editor-navigator__chapter">
+                  <button
+                    type="button"
+                    className="editor-navigator__chapter-head"
+                    onClick={() => toggleChapter(ch.id)}
+                    aria-expanded={!collapsed}
+                  >
+                    <span className="editor-navigator__chevron">{collapsed ? '▸' : '▾'}</span>
+                    <span className="editor-navigator__chapter-title" title={ch.title}>
+                      {ch.title}
+                    </span>
+                    <span className="editor-navigator__chapter-stats">{ch.scenes.length}</span>
+                  </button>
+                  {!collapsed && (
+                    <>
+                      {ch.scenes.map((s) => (
+                        <button
+                          key={s.id}
+                          type="button"
+                          className={`editor-navigator__scene${s.id === activeSceneId ? ' is-active' : ''}`}
+                          onClick={() => gotoScene(s.id)}
+                          title={s.title}
+                        >
+                          <span className="editor-navigator__scene-preview">{s.preview || '— пусто —'}</span>
+                          <span className="editor-navigator__scene-words">{formatK(s.char_count)} зн.</span>
+                        </button>
+                      ))}
+                      <button type="button" className="editor-navigator__add" onClick={() => void addScene(ch.id)}>
+                        + Сцена
+                      </button>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+            {(chapters ?? []).length === 0 && (
+              <p className="placeholder-note">Структура пуста — добавьте главы в разделе «Структура».</p>
+            )}
+          </div>
+        </aside>
+
+        <div
+          className={`editor-splitter${splitterDrag ? ' is-drag' : ''}`}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Ширина текстовой колонки: тяните мышью, стрелки — шаг 20 px, Home — сброс"
+          tabIndex={0}
+          onPointerDown={onSplitterDown}
+          onPointerMove={onSplitterMove}
+          onPointerUp={onSplitterUp}
+          onPointerCancel={onSplitterUp}
+          onDoubleClick={() => setWidth(WIDTH_DEFAULT)}
+          onKeyDown={onSplitterKey}
+        />
+
+        <div className="editor-document" style={{ width: docW }}>
           {!hasScenes ? (
             <div className="card">
               <h2>В книге пока нет сцен</h2>
@@ -531,58 +708,6 @@ export default function EditorScreen({
             ))
           )}
         </div>
-
-        <aside className="editor-navigator" aria-label="Навигатор по главам и сценам">
-          <div className="editor-navigator__head">
-            <span>Навигатор</span>
-            <span className="editor-navigator__count">
-              {flatScenes.length} сц. · {totalWords} сл.
-            </span>
-          </div>
-          <div className="editor-navigator__list">
-            {(chapters ?? []).map((ch) => {
-              const collapsed = collapsedChapters.has(ch.id);
-              return (
-                <div key={ch.id} className="editor-navigator__chapter">
-                  <button
-                    type="button"
-                    className="editor-navigator__chapter-head"
-                    onClick={() => toggleChapter(ch.id)}
-                    aria-expanded={!collapsed}
-                  >
-                    <span className="editor-navigator__chevron">{collapsed ? '▸' : '▾'}</span>
-                    <span className="editor-navigator__chapter-title" title={ch.title}>
-                      {ch.title}
-                    </span>
-                    <span className="editor-navigator__chapter-stats">{ch.scenes.length}</span>
-                  </button>
-                  {!collapsed && (
-                    <>
-                      {ch.scenes.map((s) => (
-                        <button
-                          key={s.id}
-                          type="button"
-                          className={`editor-navigator__scene${s.id === activeSceneId ? ' is-active' : ''}`}
-                          onClick={() => gotoScene(s.id)}
-                          title={s.title}
-                        >
-                          <span className="editor-navigator__scene-preview">{s.preview || '— пусто —'}</span>
-                          <span className="editor-navigator__scene-words">{formatK(s.char_count)} зн.</span>
-                        </button>
-                      ))}
-                      <button type="button" className="editor-navigator__add" onClick={() => void addScene(ch.id)}>
-                        + Сцена
-                      </button>
-                    </>
-                  )}
-                </div>
-              );
-            })}
-            {(chapters ?? []).length === 0 && (
-              <p className="placeholder-note">Структура пуста — добавьте главы в разделе «Структура».</p>
-            )}
-          </div>
-        </aside>
       </div>
 
       {dialog?.kind === 'save-version' && (

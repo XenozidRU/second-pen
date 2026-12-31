@@ -3,6 +3,10 @@ import { useEffect, useRef, useState } from 'react';
 export interface MenuItem {
   label: string;
   danger?: boolean;
+  /** Неактивный пункт (например, «Удалить…» у непустой главы/сцены — решение 31.12.2026). */
+  disabled?: boolean;
+  /** Подсказка при наведении (объясняет, почему пункт неактивен). */
+  title?: string;
   onClick: () => void;
 }
 
@@ -50,6 +54,8 @@ export default function RowMenu({ items, label }: { items: MenuItem[]; label: st
               type="button"
               role="menuitem"
               className={it.danger ? 'menu__danger' : undefined}
+              disabled={it.disabled}
+              title={it.title}
               onClick={(e) => {
                 e.stopPropagation();
                 setOpen(false);

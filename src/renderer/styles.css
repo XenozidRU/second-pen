@@ -860,6 +860,16 @@ code {
   color: #dc2626;
 }
 
+/* Неактивные пункты (например, «Удалить…» у непустой главы/сцены — 31.12.2026). */
+.menu button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.menu button:disabled:hover {
+  background: transparent;
+}
+
 /* --- Диагностика (свёрнутая) --- */
 
 .library-diag {
@@ -1460,7 +1470,7 @@ code {
 }
 
 .editor-document {
-  flex: 1;
+  flex: 0 0 auto; /* ширина задаётся инлайн из состояния (сплиттер, 29.12.2026) */
   min-width: 0;
   overflow: auto;
   padding: 20px 28px 60px;
@@ -1568,6 +1578,10 @@ code {
 }
 
 .editor-scene__save--saved {
+  color: #15803a; /* WCAG AA на светлой поверхности (31.12.2026) */
+}
+
+:root[data-theme='dark'] .editor-scene__save--saved {
   color: #16a34a;
 }
 
@@ -1631,7 +1645,7 @@ code {
 }
 
 .editor-manuscript {
-  max-width: 72ch;
+  max-width: 100%; /* карточка заполняет колонку ширины (решение 29.12.2026) */
   margin: 0 auto;
   padding: 24px 28px;
   border: 1px solid var(--border);
@@ -1639,14 +1653,67 @@ code {
   background: var(--surface);
 }
 
+/* --- Сплиттер «документ ↔ навигатор» (ширина текстовой колонки) --- */
+
+.editor-splitter {
+  flex: none;
+  width: 7px;
+  cursor: col-resize;
+  touch-action: none;
+  position: relative;
+}
+
+.editor-splitter::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 3px;
+  border-radius: 2px;
+  background: transparent;
+}
+
+.editor-splitter:hover::after,
+.editor-splitter.is-drag::after,
+.editor-splitter:focus-visible::after {
+  background: var(--accent);
+}
+
+.editor-splitter:focus-visible {
+  outline: none;
+}
+
+/* --- Пресеты ширины на верхней панели редактора --- */
+
+.editor-topbar__width {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.editor-topbar__width .btn.is-on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.editor-topbar__readout {
+  min-width: 12ch;
+  color: var(--muted);
+  font-size: 11.5px;
+  text-align: right;
+  white-space: nowrap;
+}
+
 /* --- Навигатор --- */
 
 .editor-navigator {
-  flex: none;
-  width: 280px;
+  flex: 1 1 auto; /* забирает остаток места; минимум — 280 px */
+  min-width: 280px;
   display: flex;
   flex-direction: column;
-  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border); /* навигатор слева от документа (31.12.2026) */
   background: var(--surface);
   min-height: 0;
 }
@@ -1858,7 +1925,7 @@ code {
 }
 
 .concept-meter__ready {
-  color: #16a34a;
+  color: #15803a; /* WCAG AA на светлой поверхности (31.12.2026) */
   font-weight: 600;
 }
 
@@ -1888,7 +1955,7 @@ code {
 }
 
 .concept-save--saved {
-  color: #16a34a;
+  color: #15803a; /* WCAG AA на светлой поверхности (31.12.2026) */
 }
 
 .concept-save--error {
@@ -3059,7 +3126,7 @@ code {
 }
 
 .conn__check--ok {
-  color: #16a34a;
+  color: #15803a; /* WCAG AA на светлой поверхности (31.12.2026) */
 }
 
 :root[data-theme='dark'] .conn__check--ok {
@@ -3270,6 +3337,10 @@ code {
 }
 
 .gen__note-state--saved {
+  color: #15803a; /* WCAG AA на светлой поверхности (31.12.2026) */
+}
+
+:root[data-theme='dark'] .gen__note-state--saved {
   color: #16a34a;
 }
 
@@ -3498,7 +3569,14 @@ code {
   color: #d97706;
 }
 
+/* Контраст #16a34a на светлой поверхности ≈3.3:1 — ниже WCAG AA 4.5:1 (ТЗ 7.1).
+   Светлая тема → #15803a (≈5.0:1), тёмная оставляет #16a34a (≈5.1:1) —
+   решение заказчика 31.12.2026 (бэклог п.2/п.4 от 28–29.12.2026). */
 .status-ok {
+  color: #15803a;
+}
+
+:root[data-theme='dark'] .status-ok {
   color: #16a34a;
 }
 
